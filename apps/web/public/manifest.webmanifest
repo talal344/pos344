@@ -1,0 +1,10 @@
+{
+  "id": "/",
+  "name": "POS Pro",
+  "short_name": "POS Pro",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#111c30",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

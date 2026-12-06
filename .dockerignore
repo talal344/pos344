@@ -1,0 +1,10 @@
+.git
+**/node_modules
+**/dist
+.turbo
+**/.turbo
+.env*
+test-results
+playwright-report
+supabase/.temp
+supabase/.branches

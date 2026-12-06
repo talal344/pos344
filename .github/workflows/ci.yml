@@ -1,0 +1,57 @@
+name: POS Pro checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod --audit-level=high
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.97.0
+      - name: Start local PostgreSQL and Auth
+        run: |
+          supabase start
+          cp .env.example .env
+          set -a
+          source <(supabase status -o env)
+          set +a
+          {
+            printf 'SUPABASE_PUBLISHABLE_KEY=%s\n' "${PUBLISHABLE_KEY:-$ANON_KEY}"
+            printf 'VITE_SUPABASE_PUBLISHABLE_KEY=%s\n' "${PUBLISHABLE_KEY:-$ANON_KEY}"
+            printf 'SUPABASE_DEMO_ADMIN_KEY=%s\n' "${SECRET_KEY:-$SERVICE_ROLE_KEY}"
+            printf 'DEMO_SEED_ENABLED=true\n'
+          } >> .env
+      - run: pnpm db:provision
+      - run: pnpm db:migrate
+      - run: pnpm db:seed
+      - name: Test database integration
+        run: POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+      - name: Test API integration
+        run: pnpm --filter @pos-pro/api test:integration
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report/
+          if-no-files-found: ignore

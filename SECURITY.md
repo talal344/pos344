@@ -1,0 +1,9 @@
+# Security
+
+- Supabase Auth handles identities, passwords, verification, recovery, and refresh sessions. The API validates bearer credentials with Supabase and uses the resolved Auth UUID for business access.
+- The API uses parameterized queries, validated command input, and tenant-specific authorization. Its dedicated PostgreSQL role has no RLS bypass or ownership privileges. Treat the database connection as trusted server access because application scope is established through SQL session variables.
+- Keep the PostgreSQL migrator, runtime login and Supabase admin keys separate. Only the Supabase publishable key belongs in a browser build. The optional demo admin key is restricted to an isolated local seed.
+- Terminate HTTPS before the API and web client in deployed environments. Allow the deployed web origin in CORS and Supabase redirect configuration. Keep production Swagger disabled unless access is controlled. Place rate limiting at a shared ingress for multiple API instances.
+- Browser sessions use the Supabase client session store. Escape untrusted content, apply a restrictive Content Security Policy at hosting, keep dependencies current, and restrict access to shared workstation profiles. Device-bound secure storage, an offline lease and full session management are future platform work.
+- The browser sale outbox scopes commands to API, authenticated user and business. It stores the cash command without tokens or card details and keeps rejected commands for review. The browser profile controls local data access. Clearing site storage or losing a device can remove unacknowledged sales.
+- Audit and reconciliation coverage should grow with every financial and administrative workflow. An independent review, real deployment checks and restore drills remain release gates.

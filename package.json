@@ -1,0 +1,31 @@
+{
+  "name": "pos-pro",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": "^22.19.0 || ^24.11.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "eslint scripts tests apps/web/pwa playwright.config.ts eslint.config.mjs && turbo run lint",
+    "test": "turbo run test",
+    "test:e2e": "playwright test",
+    "db:provision": "node --env-file-if-exists=.env scripts/provision-db.mjs",
+    "db:migrate": "pnpm --filter @pos-pro/database migrate",
+    "db:seed": "node --env-file-if-exists=.env scripts/seed-demo.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "@playwright/test": "^1.58.0",
+    "@supabase/supabase-js": "^2.100.0",
+    "eslint": "^9.39.0",
+    "globals": "^16.5.0",
+    "pg": "^8.16.0",
+    "turbo": "^2.8.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.56.0"
+  }
+}
