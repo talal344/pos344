@@ -1,13 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Package, Plus, Printer, ReceiptText, Search, ShoppingCart, Trash2, UserRound } from 'lucide-react'
-import { businessDate, endpoint, money, quantity, request } from './api'
-import type { Customer, Page, Product, Sale, SaleDetail, WorkspaceScope } from './api'
+import { CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Package, Plus, Printer, ReceiptText, ScanLine, Search, ShoppingCart, Trash2, UserRound } from 'lucide-react'
+import { ApiError, businessDate, endpoint, money, paymentLabels, quantity, request, salePayments } from './api'
+import type { Customer, Page, PaymentMethod, Product, Sale, SaleDetail, SalePayment, SalePaymentInput, WorkspaceScope } from './api'
 import { useSaleSync } from './SaleSync'
-import { Empty, ErrorNotice, Field, Modal, Skeleton, Status } from './ui'
+import { PartialReturnForm, SaleReturnForm, SaleReturnReceipt } from './SaleReturns'
+import { ReceiptEmail } from './ReceiptEmail'
+import { Empty, ErrorNotice, Field, Modal, PrintButton, Skeleton, Status } from './ui'
+import type { CheckoutProduct } from './offline'
+import { hasAndroidScanner, scanAndroidBarcode } from './android'
 
 type Props = { token: string; scope: WorkspaceScope }
-type CartLine = { product: Product; quantity: string }
+type CartLine = { product: CheckoutProduct; quantity: string }
+type HeldOrder = { id: string; version: number; tableName: string; items: CartLine[] }
+type SplitMethod = Exclude<PaymentMethod, 'on_account'>
+type PaymentDraft = { id: string; method: SplitMethod; amount: string; reference: string }
+const quantityPattern = /^\d{1,9}(\.\d{1,3})?$/
+const amountPattern = /^\d{1,17}(\.\d{1,2})?$/
+const referencePattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/
+const maxPayments = 10
+const maxMinor = 9_223_372_036_854_775_807n
 
 function units(value: string, depth: number) {
   const [whole = '0', decimals = ''] = value.split('.')
@@ -15,7 +27,7 @@ function units(value: string, depth: number) {
 }
 
 function cents(line: CartLine) {
-  if (!/^\d{1,8}(\.\d{1,3})?$/.test(line.quantity)) return 0n
+  if (!quantityPattern.test(line.quantity)) return 0n
   return (units(line.quantity, 3) * units(line.product.price, 2) + 500n) / 1000n
 }
 
@@ -23,55 +35,159 @@ function decimal(total: bigint) {
   return `${total / 100n}.${String(total % 100n).padStart(2, '0')}`
 }
 
-export function SaleCheckout({ token, scope, onDirty }: Props & { onDirty: (dirty: boolean) => void }) {
+function paymentDraft(method: SplitMethod): PaymentDraft {
+  return { id: crypto.randomUUID(), method, amount: '', reference: '' }
+}
+
+function paymentDetails(method: PaymentMethod, amount: string, reference: string): SalePayment {
+  return method === 'cash' || method === 'on_account' ? { method, amount } : { method, amount, reference: reference.trim() }
+}
+
+export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onReceiptClose }: Props & {
+  online: boolean; onDirty: (dirty: boolean) => void; heldOrder?: HeldOrder; onReceiptClose?: () => void
+}) {
   const { business, branch, warehouse } = scope
+  const client = useQueryClient()
   const [query, setQuery] = useState('')
-  const [cart, setCart] = useState<CartLine[]>([])
+  const [scanning, setScanning] = useState(false)
+  const [scanError, setScanError] = useState('')
+  const [cart, setCart] = useState<CartLine[]>(() => heldOrder?.items ?? [])
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [chooseCustomer, setChooseCustomer] = useState(false)
+  const [method, setMethod] = useState<PaymentMethod | 'split'>('cash')
+  const [reference, setReference] = useState('')
+  const [split, setSplit] = useState<PaymentDraft[]>([])
+  const [discountInput, setDiscountInput] = useState('')
+  const [quotedTaxRate, setQuotedTaxRate] = useState(business.taxRateBps)
   const [pending, setPending] = useState(false)
   const [receipt, setReceipt] = useState<SaleDetail | null>(null)
   const [message, setMessage] = useState<{ text: string; review: boolean } | null>(null)
   const [error, setError] = useState<unknown>(null)
   const command = useRef({ key: '', id: '' })
-  const { submit } = useSaleSync()
+  const { submit, refreshViews, offlineGrant, entries } = useSaleSync()
+  const search = query.trim()
   const products = useQuery({
-    queryKey: ['sale-products', business.id, warehouse.id, query.trim()],
-    queryFn: ({ signal }) => request<Page<Product>>(token, endpoint(business.id, 'products', { q: query.trim(), warehouseId: warehouse.id, limit: 24, status: 'active' }), { signal }),
+    queryKey: ['sale-products', business.id, warehouse.id, search],
+    queryFn: ({ signal }) => request<Page<Product>>(token, endpoint(business.id, 'products', { q: search, warehouseId: warehouse.id, limit: 24, status: 'active', forCheckout: 'true' }), { signal }),
+    enabled: online && !heldOrder,
   })
+  const offlineCatalog = !online && offlineGrant?.warehouseId === warehouse.id ? offlineGrant.catalog : undefined
+  const queryTerm = search.toLowerCase()
+  const queuedQuantities = new Map<string, bigint>()
+  if (offlineCatalog) for (const entry of entries) {
+    if (entry.state === 'resolved' || entry.command.warehouseId !== warehouse.id) continue
+    for (const item of entry.command.items) {
+      queuedQuantities.set(item.productId, (queuedQuantities.get(item.productId) ?? 0n) + units(item.quantity, 3))
+    }
+  }
+  const catalog = offlineCatalog
+    ? offlineCatalog.filter((item) => [item.name, item.sku, item.barcode].some((text) => text?.toLowerCase().includes(queryTerm))).slice(0, 24).map((item) => {
+      const available = units(item.sellableStock ?? item.stock ?? '0', 3) - (queuedQuantities.get(item.id) ?? 0n)
+      return { ...item, sellableStock: available <= 0n ? '0' : `${available / 1000n}.${String(available % 1000n).padStart(3, '0')}` }
+    }) : products.data?.items
 
-  const dirty = cart.length > 0 || customer !== null
+  const dirty = pending || (!heldOrder && cart.length > 0) || customer !== null || reference.length > 0 || discountInput.length > 0 ||
+    split.some((row) => row.amount !== '' || row.reference !== '')
   useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
 
-  function add(product: Product) {
-    if (Number(product.stock ?? 0) <= 0) return
+  async function scan() {
+    setScanning(true)
+    setScanError('')
+    try {
+      const barcode = await scanAndroidBarcode()
+      if (barcode.length > 120) setScanError('This barcode exceeds the product search limit.')
+      else if (barcode) setQuery(barcode)
+    } catch (error) {
+      const description = error instanceof Error ? error.message : ''
+      if (!/cancel/i.test(description)) setScanError('Could not scan a barcode. Check the camera permission or enter the code manually.')
+    } finally {
+      setScanning(false)
+    }
+  }
+
+  function clearReferences() {
+    setReference('')
+    setSplit((rows) => rows.map((row) => ({ ...row, reference: '' })))
+  }
+
+  function add(product: CheckoutProduct) {
+    const available = units(product.sellableStock ?? product.stock ?? '0', 3)
+    if (available <= 0n) return
+    clearReferences()
+    if (!cart.length) setQuotedTaxRate(business.taxRateBps)
     setCart((current) => {
       const toUpdate = current.find((line) => line.product.id === product.id)
-      if (!toUpdate) return [...current, { product, quantity: String(Math.min(1, Number(product.stock))) }]
-      const amount = Math.min(Number(product.stock), Number(toUpdate.quantity || 0) + 1)
-      return current.map((line) => line.product.id === product.id ? { ...line, quantity: String(amount) } : line)
+      const next = 1000n + (toUpdate && quantityPattern.test(toUpdate.quantity) ? units(toUpdate.quantity, 3) : 0n)
+      const amount = next < available ? next : available
+      const quantity = `${amount / 1000n}.${String(amount % 1000n).padStart(3, '0')}`.replace(/\.?0+$/, '')
+      if (!toUpdate) return [...current, { product, quantity }]
+      return current.map((line) => line.product.id === product.id ? { ...line, quantity } : line)
     })
   }
 
-  const total = cart.reduce((sum, line) => sum + cents(line), 0n)
-  const hasInvalidLine = cart.some((line) => !/^\d{1,8}(\.\d{1,3})?$/.test(line.quantity) || Number(line.quantity) <= 0 || Number(line.quantity) > Number(line.product.stock ?? 0))
+  const subtotal = cart.reduce((sum, line) => sum + cents(line), 0n)
+  const canDiscount = business.permissions.includes('sales.discount')
+  const validDiscountAmount = discountInput === '' || amountPattern.test(discountInput)
+  const discount = canDiscount && discountInput !== '' && validDiscountAmount ? units(discountInput, 2) : 0n
+  const discountError = !validDiscountAmount ? 'Enter an amount with up to two decimal places.' :
+    discount > 0n && discount >= subtotal ? 'The discount must be smaller than the subtotal.' : undefined
+  const revenue = subtotal - discount
+  const taxRate = cart.length ? quotedTaxRate : business.taxRateBps
+  const tax = revenue > 0n ? (revenue * BigInt(taxRate) + 5000n) / 10_000n : 0n
+  const total = revenue + tax
+  const staleRate = cart.length > 0 && quotedTaxRate !== business.taxRateBps
+  const unsupportedTotal = subtotal > maxMinor || total > maxMinor || cart.length > 100
+  const hasInvalidLine = cart.some((line) => !quantityPattern.test(line.quantity) || units(line.quantity, 3) <= 0n ||
+    (line.product.recipe && units(line.quantity, 3) % 1000n !== 0n) ||
+    units(line.quantity, 3) > units(line.product.sellableStock ?? line.product.stock ?? '0', 3))
+  const external = method !== 'cash'
+  const canChargeAccount = business.permissions.includes('accounting.write') && business.permissions.includes('customers.read')
+  const validReference = referencePattern.test(reference.trim())
+  const splitPaid = split.reduce((sum, row) => sum + (amountPattern.test(row.amount) ? units(row.amount, 2) : 0n), 0n)
+  const splitKeys = split.filter((row) => row.method === 'cash' || row.reference.trim())
+    .map((row) => row.method === 'cash' ? 'cash' : `${row.method}:${row.reference.trim()}`)
+  const duplicatePayment = new Set(splitKeys).size !== splitKeys.length
+  const validSplit = split.length >= 2 && !duplicatePayment && splitPaid === total && split.every((row) =>
+    amountPattern.test(row.amount) && units(row.amount, 2) > 0n &&
+    (row.method === 'cash' || referencePattern.test(row.reference.trim())))
+  const validPayment = method === 'split' ? validSplit : method === 'on_account' ? canChargeAccount && customer !== null : validReference
+  const checkoutRestriction = heldOrder && !online ? 'Reconnect to complete table checkout.' : business.checkoutAccess && (business.checkoutAccess.state !== 'active'
+    ? `Checkout is ${business.checkoutAccess.state}. Contact your platform administrator.`
+    : !online && !business.checkoutAccess.offline ? 'This subscription requires a connection to complete checkout.' : '')
+  const canSubmit = !checkoutRestriction && !pending && total > 0n && !hasInvalidLine && !discountError && !staleRate && !unsupportedTotal &&
+    (!external || (online && validPayment))
 
   async function checkout() {
-    if (hasInvalidLine || total <= 0n || pending) return
+    if (!canSubmit || ((external || heldOrder) && !navigator.onLine)) return
     setPending(true)
     setError(null)
     setMessage(null)
+    const payment: SalePaymentInput = method === 'split'
+      ? { payments: split.map((row) => paymentDetails(row.method, decimal(units(row.amount, 2)), row.reference)) }
+      : { payment: paymentDetails(method, decimal(total), reference) }
     const body = {
       branchId: branch.id,
       warehouseId: warehouse.id,
       ...(customer ? { customerId: customer.id } : {}),
+      ...(discount > 0n ? { discount: decimal(discount) } : {}),
+      ...(taxRate > 0 ? { taxRateBps: taxRate } : {}),
+      ...(heldOrder ? { restaurantOrder: { id: heldOrder.id, version: heldOrder.version } } : {}),
       items: cart.map((line) => ({ productId: line.product.id, quantity: line.quantity, unitPrice: line.product.price })),
-      payment: { method: 'cash' as const, amount: decimal(total) },
+      ...payment,
     }
     const key = JSON.stringify(body)
     if (command.current.key !== key) command.current = { key, id: crypto.randomUUID() }
     try {
-      const result = await submit({ ...body, clientId: command.current.id })
+      const sale = { ...body, clientId: command.current.id }
+      const result = heldOrder
+        ? { kind: 'accepted' as const, receipt: await request<SaleDetail>(token, endpoint(business.id, 'sales'), {
+          method: 'POST', body: JSON.stringify(sale), signal: AbortSignal.timeout(15_000),
+        }) }
+        : await submit(sale)
+      if (heldOrder) {
+        refreshViews()
+        void client.invalidateQueries({ queryKey: ['restaurant-tables', business.id] })
+      }
       switch (result.kind) {
         case 'accepted':
           setReceipt(result.receipt)
@@ -85,8 +201,15 @@ export function SaleCheckout({ token, scope, onDirty }: Props & { onDirty: (dirt
       }
       setCart([])
       setCustomer(null)
+      setMethod('cash')
+      setReference('')
+      setSplit([])
+      setDiscountInput('')
       command.current = { key: '', id: '' }
     } catch (caught) {
+      if (heldOrder && caught instanceof ApiError && caught.code === 'TAX_RATE_CHANGED') {
+        void client.invalidateQueries({ queryKey: ['profile'] })
+      }
       setError(caught)
     } finally {
       setPending(false)
@@ -94,25 +217,32 @@ export function SaleCheckout({ token, scope, onDirty }: Props & { onDirty: (dirt
   }
 
   return <section className="page">
-    <div className="page-heading"><div><p className="breadcrumb"><ShoppingCart size={14} /> Sales <span>/</span> Point of sale</p><h1>New POS sale</h1><p className="page-subtitle">{branch.name}<span className="light-dot" />{warehouse.name}</p></div></div>
+    <div className="page-heading"><div><p className="breadcrumb"><ShoppingCart size={14} /> Sales <span>/</span> Point of sale</p><h1>{heldOrder ? `Checkout · ${heldOrder.tableName}` : 'New POS sale'}</h1><p className="page-subtitle">{branch.name}<span className="light-dot" />{warehouse.name}</p></div></div>
+    {checkoutRestriction && <p className="notice notice-error" role="status">{checkoutRestriction}</p>}
     {message && <div className={`notice ${message.review ? 'notice-error' : 'notice-success'}`} role="status">{message.text}</div>}
-    <div className="checkout-grid">
-      <article className="card checkout-products">
+    <div className={heldOrder ? undefined : 'checkout-grid'}>
+      {!heldOrder && <article className="card checkout-products">
         <div className="card-heading"><div><h2>Product catalog</h2><p>Search, scan, or select an item to add it.</p></div></div>
         <div className="table-toolbar"><form className="checkout-search-form" onSubmit={(event) => {
           event.preventDefault()
-          const match = products.data?.items.find((item) => item.barcode === query.trim() || item.sku.toLowerCase() === query.trim().toLowerCase())
-          if (match && Number(match.stock) > 0) { add(match); setQuery('') }
+          const match = catalog?.find((item) => item.barcode === search || item.sku.toLowerCase() === queryTerm)
+          if (!pending && match && Number(match.sellableStock ?? match.stock) > 0) { add(match); setQuery('') }
         }}>
-          <label className="search-control"><Search size={17} /><input aria-label="Find sale products" type="search" maxLength={120} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search product, SKU, or barcode" /></label>
+          <label className="search-control"><Search size={17} /><input aria-label="Find sale products" type="search" maxLength={120} value={query}
+            onChange={(event) => { setQuery(event.target.value); setScanError('') }} placeholder="Search product, SKU, or barcode" /></label>
+          {hasAndroidScanner && <button className="button" type="button" disabled={pending || scanning}
+            onClick={() => void scan()}><ScanLine size={16} />{scanning ? 'Scanning…' : 'Scan barcode'}</button>}
         </form></div>
-        {products.isPending && <Skeleton className="table-skeleton" />}
-        {products.isError && <div className="panel-notice"><ErrorNotice error={products.error} retry={() => void products.refetch()} /></div>}
-        {products.data && products.data.items.length === 0 && <Empty title="No products found" description="Try a different name, SKU, or barcode." />}
-        {products.data && <div className="sale-product-grid">{products.data.items.map((product) => <button type="button" className="sale-product" key={product.id} disabled={pending || Number(product.stock) <= 0} onClick={() => add(product)}>
-          <span className="stock-icon"><Package size={16} /></span><span><strong>{product.name}</strong><small>{product.sku} · {quantity(product.stock ?? '0')} in stock</small></span><span className="sale-product-price">{money(product.price, business.currency)}<Plus size={15} /></span>
+        {scanError && <p className="field-error panel-notice" role="alert">{scanError}</p>}
+        {online && products.isPending && <Skeleton className="table-skeleton" />}
+        {online && products.isError && <div className="panel-notice"><ErrorNotice error={products.error} retry={() => void products.refetch()} /></div>}
+        {offlineCatalog && <p className="panel-notice text-sm">Using the saved warehouse catalog. The server checks prices and stock when each sale syncs.</p>}
+        {!online && !catalog && <p className="panel-notice text-sm">Reconnect to load this product search.</p>}
+        {catalog?.length === 0 && <Empty title="No products found" description="Try a different name, SKU, or barcode." />}
+        {catalog && <div className="sale-product-grid">{catalog.map((product) => <button type="button" className="sale-product" key={product.id} disabled={pending || Number(product.sellableStock ?? product.stock) <= 0} onClick={() => add(product)}>
+          <span className="stock-icon"><Package size={16} /></span><span><strong>{product.name}</strong><small>{product.sku} · {quantity(product.sellableStock ?? product.stock ?? '0')} {product.recipe ? 'available to sell' : 'in stock'}</small></span><span className="sale-product-price">{money(product.price, business.currency)}<Plus size={15} /></span>
         </button>)}</div>}
-      </article>
+      </article>}
       <article className="card checkout-cart">
         <div className="card-heading"><div className="heading-with-icon"><span className="metric-icon tint-indigo"><ShoppingCart size={17} /></span><div><h2>Sale cart</h2><p>{cart.length} {cart.length === 1 ? 'product' : 'products'}</p></div></div></div>
         <div className="checkout-customer">
@@ -122,21 +252,112 @@ export function SaleCheckout({ token, scope, onDirty }: Props & { onDirty: (dirt
         </div>
         {cart.length ? <ul className="cart-lines">{cart.map((line) => <li key={line.product.id}>
           <div><strong>{line.product.name}</strong><small>{money(line.product.price, business.currency)} each</small></div>
-          <label className="cart-quantity"><span className="sr-only">Quantity for {line.product.name}</span><input inputMode="decimal" disabled={pending} value={line.quantity} onChange={(event) => setCart((current) => current.map((row) => row.product.id === line.product.id ? { ...row, quantity: event.target.value } : row))} /></label>
-          <button className="icon-button" type="button" disabled={pending} aria-label={`Remove ${line.product.name}`} onClick={() => setCart((current) => current.filter((row) => row.product.id !== line.product.id))}><Trash2 size={16} /></button>
+          <label className="cart-quantity"><span className="sr-only">Quantity for {line.product.name}</span><input inputMode="decimal" disabled={pending} readOnly={!!heldOrder} value={line.quantity} onChange={(event) => {
+            clearReferences()
+            setCart((current) => current.map((row) => row.product.id === line.product.id ? { ...row, quantity: event.target.value } : row))
+          }} /></label>
+          {!heldOrder && <button className="icon-button" type="button" disabled={pending} aria-label={`Remove ${line.product.name}`} onClick={() => {
+            clearReferences()
+            setCart((current) => current.filter((row) => row.product.id !== line.product.id))
+          }}><Trash2 size={16} /></button>}
         </li>)}</ul> : <Empty title="Cart is empty" description="Add products from the catalog to start a sale." />}
         <div className="checkout-summary">
-          {hasInvalidLine && <p className="field-error">Enter a positive quantity within available stock.</p>}
+          {hasInvalidLine && <p className="field-error">{heldOrder ? 'Some items are unavailable. Review stock or update the saved table order.' : 'Check available stock and use whole quantities for recipe items.'}</p>}
+          {unsupportedTotal && <p className="field-error">This sale exceeds the supported amount or 100 product lines.</p>}
           {error ? <ErrorNotice error={error} /> : null}
-          <div><span>Total</span><strong>{money(decimal(total), business.currency)}</strong></div>
-          <button className="button button-primary" type="button" disabled={pending || total <= 0n || hasInvalidLine} onClick={() => void checkout()}><CircleDollarSign size={17} />{pending ? 'Saving sale…' : 'Record cash payment'}</button>
+          <div><span>Subtotal</span><b>{money(decimal(subtotal), business.currency)}</b></div>
+          {canDiscount && <Field label={`Discount (${business.currency})`} error={discountError}>
+            <input value={discountInput} inputMode="decimal" maxLength={20} placeholder="0.00" disabled={pending}
+              onChange={(event) => { setDiscountInput(event.target.value); clearReferences() }} />
+          </Field>}
+          {taxRate > 0 && <div><span>Sales tax ({(taxRate / 100).toFixed(2)}%)</span><b>{money(decimal(tax), business.currency)}</b></div>}
+          {staleRate && <>
+            <p role="status">The checkout tax rate changed. Review the new total before recording payment.</p>
+            <button type="button" className="button" disabled={pending} onClick={() => {
+              setQuotedTaxRate(business.taxRateBps)
+              clearReferences()
+            }}>Use current tax rate</button>
+          </>}
+          <div><span>Total</span><strong>{discountError ? '—' : money(decimal(total), business.currency)}</strong></div>
+          <Field label="Payment method">
+            <select value={method} disabled={pending} onChange={(event) => {
+              const next = event.target.value as PaymentMethod | 'split'
+              setMethod(next)
+              setReference('')
+              setSplit(next === 'split' ? [paymentDraft('cash'), paymentDraft('card')] : [])
+            }}>
+              {Object.entries(paymentLabels).filter(([value]) => value !== 'on_account' || canChargeAccount)
+                .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              <option value="split">Split payment</option>
+            </select>
+          </Field>
+          {method === 'split' && <SplitPayments rows={split} setRows={setSplit} disabled={pending} online={online}
+            remaining={total - splitPaid} duplicate={duplicatePayment} currency={business.currency} />}
+          {method === 'on_account' && <p className="page-subtitle">{online
+            ? 'Select a customer to charge this sale to their account.' : 'Reconnect to record a credit sale.'}</p>}
+          {(method === 'card' || method === 'bank_transfer') && <>
+            <Field label="Payment reference" error={reference.length > 0 && !validReference ? 'Use letters, digits, dots, slashes, underscores, or hyphens. Start with a letter or digit.' : undefined}>
+              <input value={reference} maxLength={64} onChange={(event) => setReference(event.target.value)}
+                disabled={pending} autoComplete="off" aria-describedby="payment-reference-help" />
+            </Field>
+            <p className="page-subtitle" id="payment-reference-help">
+              {online ? 'Verify the full payment externally and enter its transaction reference. Keep card and bank account details private.' : 'Reconnect to record a card or bank transfer payment.'}
+            </p>
+          </>}
+          <button className="button button-primary" type="button" disabled={!canSubmit} onClick={() => void checkout()}>
+            <CircleDollarSign size={17} />{pending ? 'Saving sale…' : method === 'split' ? 'Record split payment'
+              : method === 'on_account' ? 'Charge customer account' : `Record ${paymentLabels[method].toLowerCase()} payment`}
+          </button>
         </div>
       </article>
     </div>
     {chooseCustomer && <CustomerPicker token={token} businessId={business.id} onClose={() => setChooseCustomer(false)}
       onSelect={(selected) => { setCustomer(selected); setChooseCustomer(false) }} />}
-    {receipt && <Receipt sale={receipt} scope={scope} onClose={() => setReceipt(null)} />}
+    {receipt && <Receipt token={token} sale={receipt} scope={scope} onClose={() => { setReceipt(null); onReceiptClose?.() }} />}
   </section>
+}
+
+function SplitPayments({ rows, setRows, disabled, online, remaining, duplicate, currency }: {
+  rows: PaymentDraft[]; setRows: (rows: PaymentDraft[]) => void; disabled: boolean; online: boolean
+  remaining: bigint; duplicate: boolean; currency: string
+}) {
+  function change(id: string, update: Partial<Omit<PaymentDraft, 'id'>>) {
+    setRows(rows.map((row) => row.id === id ? { ...row, ...update } : row))
+  }
+
+  return <>
+    <fieldset className="split-payments" disabled={disabled}>
+      <legend>Payments</legend>
+      {rows.map((row, index) => {
+        const label = `Payment ${index + 1}`
+        return <div className="split-payment" key={row.id}>
+          <Field label={`${label} method`}>
+            <select value={row.method} onChange={(event) => change(row.id, { method: event.target.value as SplitMethod, reference: '' })}>
+              {Object.entries(paymentLabels).filter(([value]) => value !== 'on_account').map(([value, name]) =>
+                <option key={value} value={value}>{name}</option>)}
+            </select>
+          </Field>
+          <Field label={`${label} amount`} error={row.amount && (!amountPattern.test(row.amount) || units(row.amount, 2) === 0n)
+            ? 'Enter a positive amount with up to two decimal places.' : undefined}>
+            <input value={row.amount} inputMode="decimal" maxLength={20} placeholder="0.00"
+              onChange={(event) => change(row.id, { amount: event.target.value, reference: '' })} />
+          </Field>
+          {rows.length > 2 && <button className="icon-button split-payment-remove" type="button" aria-label={`Remove payment ${index + 1}`}
+            onClick={() => setRows(rows.filter(({ id }) => id !== row.id))}><Trash2 size={16} /></button>}
+          {row.method !== 'cash' && <Field wide label={`${label} reference`}
+            error={row.reference && !referencePattern.test(row.reference.trim()) ? 'Enter a valid transaction reference.' : undefined}>
+            <input value={row.reference} maxLength={64} autoComplete="off" onChange={(event) => change(row.id, { reference: event.target.value })} />
+          </Field>}
+        </div>
+      })}
+      <button className="button button-sm" type="button" disabled={rows.length >= maxPayments}
+        onClick={() => setRows([...rows, paymentDraft('card')])}><Plus size={15} /> Add payment</button>
+    </fieldset>
+    <div><span>{remaining < 0n ? 'Over by' : 'Remaining to allocate'}</span>
+      <b>{money(decimal(remaining < 0n ? -remaining : remaining), currency)}</b></div>
+    {duplicate && <p className="field-error">Use one cash payment and a distinct reference for each payment of the same method.</p>}
+    <p className="page-subtitle">{online ? 'Confirm each noncash amount externally and enter only its transaction reference.' : 'Reconnect to record a split payment.'}</p>
+  </>
 }
 
 function CustomerPicker({ token, businessId, onClose, onSelect }: {
@@ -182,11 +403,6 @@ export function SaleRecords({ token, scope, customerId }: Props & { customerId?:
     queryKey: ['sales', business.id, branchId, customerId, page],
     queryFn: ({ signal }) => request<Page<Sale>>(token, endpoint(business.id, 'sales', { branchId, customerId, page, limit: 20 }), { signal }),
   })
-  const sale = useQuery({
-    queryKey: ['sale', business.id, saleId],
-    queryFn: ({ signal }) => request<SaleDetail>(token, endpoint(business.id, `sales/${saleId}`), { signal }),
-    enabled: !!saleId,
-  })
   const maxPages = Math.max(1, Math.ceil((history.data?.total ?? 0) / 20))
 
   return <>
@@ -201,29 +417,92 @@ export function SaleRecords({ token, scope, customerId }: Props & { customerId?:
       {history.data && <div className="table-footer"><span>{quantity(history.data.total)} {history.data.total === 1 ? 'sale' : 'sales'}</span><div>
         <button className="icon-button" type="button" aria-label="Previous sales page" disabled={page === 1} onClick={() => setPage(page - 1)}><ChevronLeft size={17} /></button><span>Page {page} of {maxPages}</span><button className="icon-button" type="button" aria-label="Next sales page" disabled={page >= maxPages} onClick={() => setPage(page + 1)}><ChevronRight size={17} /></button></div></div>}
     </article>
-    {saleId && sale.data && <Receipt sale={sale.data} scope={scope} onClose={() => setSaleId(null)} />}
-    {saleId && !sale.data && <Modal title="Sale receipt" description="Retrieve the recorded sale." onClose={() => setSaleId(null)}>
-      <div className="panel-notice">{sale.isError ? <ErrorNotice error={sale.error} retry={() => void sale.refetch()} /> : <Skeleton className="table-skeleton" />}</div>
-    </Modal>}
+    {saleId && <SaleReceiptLookup key={saleId} token={token} scope={scope} saleId={saleId} onClose={() => setSaleId(null)} />}
   </>
 }
 
-function Receipt({ sale, scope, onClose }: { sale: SaleDetail; scope: WorkspaceScope; onClose: () => void }) {
+export function SaleReceiptLookup({ token, scope, saleId, onClose }: Props & { saleId: string; onClose: () => void }) {
+  const [returning, setReturning] = useState<'full' | 'partial'>()
+  const [returnId, setReturnId] = useState<string | null>(null)
+  const { business } = scope
+  const sale = useQuery({
+    queryKey: ['sale', business.id, saleId],
+    queryFn: ({ signal }) => request<SaleDetail>(token, endpoint(business.id, `sales/${saleId}`), { signal }),
+  })
+  if (returnId) return <SaleReturnReceipt token={token} scope={scope} returnId={returnId} close={() => setReturnId(null)} />
+  if (sale.isError || !sale.data) return <Modal title="Sale receipt" description="Retrieve the recorded sale." onClose={onClose}>
+    <div className="panel-notice">{sale.isError ? <ErrorNotice error={sale.error} retry={() => void sale.refetch()} /> : <Skeleton className="table-skeleton" />}</div>
+  </Modal>
+
+  const receipt = sale.data
+  const canReturn = business.permissions.includes('sales.return')
+  if (returning && canReturn) {
+    const ReturnForm = returning === 'full' ? SaleReturnForm : PartialReturnForm
+    return <ReturnForm token={token} scope={scope} sale={receipt}
+      close={() => setReturning(undefined)} saved={(id) => { setReturning(undefined); setReturnId(id) }} />
+  }
+  return <Receipt token={token} sale={receipt} scope={scope} onClose={onClose}
+    returnSale={canReturn && receipt.status === 'completed' ? () => setReturning('full') : undefined}
+    partialReturn={canReturn && ['completed', 'partially_returned'].includes(receipt.status) ? () => setReturning('partial') : undefined}
+    viewReturn={receipt.returnId ? () => setReturnId(receipt.returnId ?? null) : undefined} />
+}
+
+function Receipt({ token, sale, scope, onClose, returnSale, partialReturn, viewReturn }: {
+  token: string; sale: SaleDetail; scope: WorkspaceScope; onClose: () => void; returnSale?: () => void; partialReturn?: () => void; viewReturn?: () => void
+}) {
   const currency = sale.currency ?? scope.business.currency
+  const payments = salePayments(sale)
+  const single = payments.length === 1 ? payments[0] : undefined
+  const receiptText = [scope.business.name, `Sale ${sale.number}`, businessDate(sale.createdAt, scope.business.timeZone),
+    `Customer: ${sale.customerName ?? 'Walk-in'}`, `Status: ${sale.status.replaceAll('_', ' ')}`, '',
+    ...sale.items.flatMap((item) => [item.name, `${item.sku} · ${quantity(item.quantity)} · ${money(item.total, currency)}`,
+      ...(sale.tracking ?? []).filter((tag) => tag.productId === item.productId).map((tag) =>
+        `${tag.kind === 'serial' ? 'Serial' : 'Batch'} ${tag.code}${tag.batch ? ` · Batch ${tag.batch}` : ''} · ${quantity(tag.quantity)}`)]),
+    '', `Subtotal: ${money(sale.subtotal, currency)}`,
+    ...(sale.discount === '0.00' ? [] : [`Discount: ${money(`-${sale.discount}`, currency)}`]),
+    ...(sale.taxRateBps === 0 ? [] : [`Sales tax (${sale.taxRateBps / 100}%): ${money(sale.tax, currency)}`]),
+    `Total: ${money(sale.total, currency)}`,
+    ...payments.map(({ method, amount, reference }) => `${paymentLabels[method]}: ${money(amount, currency)}${reference ? ` · Ref ${reference}` : ''}`),
+  ].join('\n')
   return <Modal title="Sale receipt" description={sale.number} className="receipt-dialog" onClose={onClose}>
     <div className="receipt-body">
       <div className="receipt-meta"><span className="metric-icon tint-teal"><CheckCircle2 size={18} /></span><div><strong>{scope.business.name}</strong><small>{businessDate(sale.createdAt, scope.business.timeZone)}</small></div><Status value={sale.status} /></div>
       <p className="receipt-customer"><strong>Customer</strong> {sale.customerName ?? 'Walk-in'}</p>
-      <table className="data-table"><thead><tr><th>Product</th><th className="numeric">Qty</th><th className="numeric">Total</th></tr></thead><tbody>
-        {sale.items.map((item) => <tr key={item.productId}><td>{item.name}<small className="receipt-sku">{item.sku}</small></td><td className="numeric">{quantity(item.quantity)}</td><td className="numeric">{money(item.total, currency)}</td></tr>)}
+      <table className="data-table"><thead><tr><th>Product</th><th className="numeric">Qty</th><th className="numeric">Line subtotal</th></tr></thead><tbody>
+        {sale.items.map((item) => <tr key={item.productId}><td>{item.name}<small className="receipt-sku">{item.sku}</small>
+          {sale.tracking?.filter((tag) => tag.productId === item.productId).map((tag) =>
+            <small className="receipt-sku" key={`${tag.kind}:${tag.code}`}>{tag.kind === 'serial' ? 'Serial' : 'Batch'} {tag.code}
+              {tag.batch && ` · Batch ${tag.batch}`}{tag.kind === 'batch' && ` · ${quantity(tag.quantity)}`}</small>)}
+        </td><td className="numeric">{quantity(item.quantity)}</td><td className="numeric">{money(item.total, currency)}</td></tr>)}
       </tbody></table>
-      <div className="receipt-total"><span>Cash payment</span><strong>{money(sale.payment.amount, currency)}</strong></div>
+      <div className="receipt-totals">
+        <div><span>Subtotal</span><span>{money(sale.subtotal, currency)}</span></div>
+        {sale.discount !== '0.00' && <div><span>Discount</span><span>{money(`-${sale.discount}`, currency)}</span></div>}
+        {sale.taxRateBps > 0 && <div><span>Sales tax ({(sale.taxRateBps / 100).toFixed(2)}%)</span><span>{money(sale.tax, currency)}</span></div>}
+      </div>
+      {!single && <div className="receipt-totals" aria-label="Payment breakdown">
+        {payments.map(({ method, amount, reference }) => <div key={`${method}:${reference ?? ''}`}>
+          <span><span>{paymentLabels[method]} payment</span>{reference && <small className="receipt-payment-reference">Reference {reference}</small>}</span>
+          <span>{money(amount, currency)}</span>
+        </div>)}
+      </div>}
+      <div className="receipt-total"><span>{single?.method === 'on_account' ? 'Charged to account'
+        : single ? `${paymentLabels[single.method]} payment` : 'Total paid'}</span><strong>{money(sale.total, currency)}</strong></div>
+      {single?.reference && <p className="receipt-customer"><strong>Payment reference</strong> {single.reference}</p>}
     </div>
-    <div className="modal-actions"><button className="button" type="button" onClick={onClose}>Close</button><button className="button button-primary" type="button" onClick={() => window.print()}><Printer size={16} /> Print receipt</button></div>
+    {scope.business.permissions.includes('sales.write') && scope.business.permissions.includes('sales.read') &&
+      <ReceiptEmail token={token} businessId={scope.business.id} saleId={sale.id} />}
+    <div className="modal-actions"><button className="button" type="button" onClick={onClose}>Close</button>
+      {returnSale && <button className="button" type="button" onClick={returnSale}>Record full return</button>}
+      {partialReturn && <button className="button" type="button" onClick={partialReturn}>Record partial return</button>}
+      {viewReturn && <button className="button" type="button" onClick={viewReturn}>View return</button>}
+      <PrintButton receiptText={receiptText}><Printer size={16} /> Print receipt</PrintButton></div>
   </Modal>
 }
 
-export function Inventory({ token, scope, onDirty }: Props & { onDirty: (dirty: boolean) => void }) {
+export function Inventory({ token, scope, onDirty, view = 'stock' }: Props & {
+  onDirty: (dirty: boolean) => void; view?: 'stock' | 'opening-stock' | 'stock-low' | 'stock-empty'
+}) {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const [chosen, setChosen] = useState<Product | null>(null)
@@ -233,11 +512,13 @@ export function Inventory({ token, scope, onDirty }: Props & { onDirty: (dirty: 
   const [pending, setPending] = useState(false)
   const command = useRef({ key: '', id: '' })
   const { business, warehouse } = scope
+  const stock = view === 'stock-low' ? 'low' : view === 'stock-empty' ? 'empty' : undefined
+  const heading = stock === 'low' ? 'Low stock alerts' : stock === 'empty' ? 'Out of stock' : view === 'opening-stock' ? 'Opening stock' : 'Current stock'
   const client = useQueryClient()
   const canReceive = business.permissions.includes('inventory.write')
   const products = useQuery({
-    queryKey: ['stock-workspace', business.id, warehouse.id, query, page],
-    queryFn: ({ signal }) => request<Page<Product>>(token, endpoint(business.id, 'products', { q: query, warehouseId: warehouse.id, status: 'active', page, limit: 20 }), { signal }),
+    queryKey: ['stock-workspace', business.id, warehouse.id, query, page, stock],
+    queryFn: ({ signal }) => request<Page<Product>>(token, endpoint(business.id, 'products', { q: query, warehouseId: warehouse.id, status: 'active', page, limit: 20, stock }), { signal }),
   })
   const maxPages = Math.max(1, Math.ceil((products.data?.total ?? 0) / 20))
   useEffect(() => { onDirty(!!chosen) }, [chosen, onDirty])
@@ -259,6 +540,7 @@ export function Inventory({ token, scope, onDirty }: Props & { onDirty: (dirty: 
       void client.invalidateQueries({ queryKey: ['products', business.id] })
       void client.invalidateQueries({ queryKey: ['sale-products', business.id] })
       void client.invalidateQueries({ queryKey: ['dashboard', business.id] })
+      void client.invalidateQueries({ queryKey: ['phase3', business.id] })
     } catch (caught) {
       setError(caught)
     } finally {
@@ -267,7 +549,7 @@ export function Inventory({ token, scope, onDirty }: Props & { onDirty: (dirty: 
   }
 
   return <section className="page">
-    <div className="page-heading"><div><p className="breadcrumb"><Package size={14} /> Inventory <span>/</span> Warehouse</p><h1>Current stock</h1><p className="page-subtitle">Available quantities in {warehouse.name}</p></div></div>
+    <div className="page-heading"><div><p className="breadcrumb"><Package size={14} /> Inventory <span>/</span> Warehouse</p><h1>{heading}</h1><p className="page-subtitle">Available quantities in {warehouse.name}</p></div></div>
     {received && <div className="notice notice-success" role="status"><CheckCircle2 size={17} />{received}</div>}
     <article className="card catalog-card">
       <div className="table-toolbar"><label className="search-control"><Search size={17} /><input aria-label="Search stock" type="search" maxLength={120} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} placeholder="Find stock by name, SKU, or barcode" /></label></div>

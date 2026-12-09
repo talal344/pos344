@@ -84,14 +84,14 @@ async function createCatalog(businessId, definition, businessIndex) {
   return catalog;
 }
 
-async function createOpeningStock(businessId) {
+async function createOpeningStock(businessId, productIds = null) {
   await client.query(`WITH opening AS (
     SELECT product.id AS product_id, warehouse.id AS warehouse_id, product.cost_price_minor,
       CASE WHEN right(product.sku, 4)::int % 11 = 1 THEN
         CASE warehouse.code WHEN 'MAIN' THEN 3 ELSE 0 END
       ELSE 35 + right(product.sku, 4)::int % 35 END AS quantity
     FROM products AS product JOIN warehouses AS warehouse USING (business_id)
-    WHERE product.business_id = $1
+    WHERE product.business_id = $1 AND ($3::uuid[] IS NULL OR product.id = ANY($3))
   ), movements AS (
     INSERT INTO inventory_movements (
       business_id, warehouse_id, product_id, movement_type, quantity_delta, unit_cost_minor, value_delta_minor, created_by, created_at
@@ -113,7 +113,7 @@ async function createOpeningStock(businessId) {
       CASE account.code WHEN '3000' THEN movement.value_delta_minor ELSE 0 END
     FROM entries AS entry JOIN movements AS movement ON entry.source_inventory_movement_id = movement.id
     CROSS JOIN chart_of_accounts AS account WHERE account.business_id = $1 AND account.code IN ('1200', '3000')`,
-  [businessId, DEMO_OWNER_ID]);
+  [businessId, DEMO_OWNER_ID, productIds]);
 }
 
 async function createSales(businessId, locations, catalog, businessIndex, currentDate) {
@@ -170,6 +170,37 @@ async function createSales(businessId, locations, catalog, businessIndex, curren
   await client.query('UPDATE sale_counters SET next_number = $2 WHERE business_id = $1', [businessId, saleNumber + 1]);
 }
 
+async function seedRecipeBusiness() {
+  const seedKey = 'restaurant-recipes-v1';
+  const { rowCount } = await client.query('SELECT 1 FROM pos_metadata.demo_installations WHERE seed_key = $1', [seedKey]);
+  if (rowCount) return false;
+
+  const businessId = await id("SELECT create_business($1, 'PK', 'PKR', 'Asia/Karachi', 'cafe', 'Main Dining Room', 'Pantry') AS id",
+    ['Kettle Cafe Demo']);
+  await client.query("SELECT set_config('pos.business_id', $1, true)", [businessId]);
+  const { rows: [location] } = await client.query('SELECT id, branch_id FROM warehouses WHERE business_id = $1', [businessId]);
+  const unit = await id("SELECT id FROM units WHERE business_id = $1 AND abbreviation = 'pc'", [businessId]);
+  const kilo = await id("INSERT INTO units (business_id, name, abbreviation) VALUES ($1, 'Kilogram', 'kg') RETURNING id", [businessId]);
+  const product = (name, sku, unitId, price, cost) => id(`
+    INSERT INTO products (business_id, name, sku, unit_id, sale_price_minor, cost_price_minor, created_by)
+    VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [businessId, name, sku, unitId, price, cost, DEMO_OWNER_ID]);
+  const sandwich = await product('Grilled cheese sandwich', 'KCD-0001', unit, 49000, 0);
+  const bread = await product('Bread slice', 'KCD-0002', unit, 2500, 1400);
+  const cheese = await product('Cheddar cheese', 'KCD-0003', kilo, 165000, 120000);
+  await createOpeningStock(businessId, [bread, cheese]);
+  await client.query('SELECT save_restaurant_recipe($1,$2,0,$3,$4)', [businessId, sandwich, [bread, cheese], ['2', '0.060']]);
+  const table = await id(`INSERT INTO restaurant_tables (business_id, branch_id, name, created_by, area, layout_column, layout_row)
+    VALUES ($1,$2,'Window 1',$3,'Dining Room',1,1) RETURNING id`, [businessId, location.branch_id, DEMO_OWNER_ID]);
+  const station = await id(`INSERT INTO kitchen_stations (business_id, branch_id, name, created_by)
+    VALUES ($1,$2,'Grill',$3) RETURNING id`, [businessId, location.branch_id, DEMO_OWNER_ID]);
+  const order = await id('SELECT save_restaurant_order($1,$2,$3,$4,NULL,NULL,$5,$6) AS id',
+    [businessId, location.branch_id, location.id, table, [sandwich], ['1']]);
+  await client.query('SELECT send_kitchen_ticket($1,$2,1,$3)', [businessId, order, station]);
+  await client.query('INSERT INTO pos_metadata.demo_installations (seed_key, owner_id, cashier_id) VALUES ($1,$2,$3)',
+    [seedKey, DEMO_OWNER_ID, DEMO_CASHIER_ID]);
+  return true;
+}
+
 async function run() {
   await client.query('BEGIN');
   await client.query("SELECT pg_advisory_xact_lock(hashtext('pos-pro:demo-seed'))");
@@ -178,18 +209,19 @@ async function run() {
     seed_key text PRIMARY KEY, owner_id uuid NOT NULL, cashier_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
   )`);
   const previous = (await client.query("SELECT owner_id, cashier_id FROM pos_metadata.demo_installations WHERE seed_key = 'foundation-v1'")).rows[0];
+  await client.query("SELECT set_config('pos.user_id', $1, true)", [DEMO_OWNER_ID]);
   if (previous) {
     if (previous.owner_id !== DEMO_OWNER_ID || previous.cashier_id !== DEMO_CASHIER_ID) {
       throw new Error('Existing demo data belongs to a different Auth installation. Use a separate local database.');
     }
+    const added = await seedRecipeBusiness();
     await client.query('COMMIT');
-    console.log('Demo data already exists for these accounts.');
+    console.log(added ? 'Seeded the separate Kettle Cafe Demo workspace.' : 'Demo data already exists for these accounts.');
     return;
   }
   await client.query(`INSERT INTO users (id, email, full_name) VALUES ($1, $2, 'Ayesha Khan'), ($3, $4, 'Bilal Ahmed')
     ON CONFLICT (id) DO UPDATE SET email = excluded.email, full_name = excluded.full_name, updated_at = now()`,
   [DEMO_OWNER_ID, DEMO_OWNER_EMAIL, DEMO_CASHIER_ID, DEMO_CASHIER_EMAIL]);
-  await client.query("SELECT set_config('pos.user_id', $1, true)", [DEMO_OWNER_ID]);
   const now = (await client.query('SELECT now()')).rows[0].now;
   for (const [index, business] of sampleBusinesses.entries()) {
     const businessId = await id("SELECT create_business($1, 'PK', 'PKR', 'Asia/Karachi', $2, $3, 'Main Warehouse') AS id",
@@ -216,8 +248,9 @@ async function run() {
   }
   await client.query("INSERT INTO pos_metadata.demo_installations (seed_key, owner_id, cashier_id) VALUES ('foundation-v1', $1, $2)",
     [DEMO_OWNER_ID, DEMO_CASHIER_ID]);
+  await seedRecipeBusiness();
   await client.query('COMMIT');
-  console.log('Seeded 3 independent businesses, 500 products, opening stock, and 30 days of sales with balanced journals.');
+  console.log('Seeded three sample businesses with balanced sales and the separate Kettle Cafe Demo workspace.');
 }
 
 await client.connect();

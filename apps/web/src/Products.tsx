@@ -1,3 +1,4 @@
+import { enabledIndustryModules } from './industry'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table'
@@ -102,6 +103,7 @@ const productForm = z.object({
   price: amount,
   cost: amount,
   reorderLevel: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Enter a quantity with up to three decimals.'),
+  warrantyDays: z.string().regex(/^\d{1,4}$/, 'Enter a whole number of days.').refine((days) => Number(days) <= 3650, 'Enter at most 3650 days.'),
 })
 type ProductValues = z.infer<typeof productForm>
 
@@ -111,6 +113,7 @@ function defaults(product?: Product): ProductValues {
     description: product?.description ?? '', categoryId: product?.categoryId ?? '', brandId: product?.brandId ?? '',
     unitId: product?.unitId ?? '', price: product?.price ?? '0.00', cost: product?.cost ?? '0.00',
     reorderLevel: product?.reorderLevel ?? '0',
+    warrantyDays: String(product?.warrantyDays ?? 0),
   }
 }
 
@@ -142,15 +145,18 @@ function ProductForm({ token, scope, item, editable, back, onDirty, onSaved }: P
   const canWrite = editable && item?.status !== 'archived'
   const canViewCost = scope.business.permissions.includes('products.cost') || editable
   const { business } = scope
+  const electronics = enabledIndustryModules(business).includes('electronics')
   const busy = isSubmitting || archiving
 
   useEffect(() => { onDirty(isDirty) }, [isDirty, onDirty])
 
   async function save(values: ProductValues) {
     setError(null)
+    const { warrantyDays, ...fields } = values
     const body = {
-      ...values, barcode: values.barcode || null, description: values.description || null,
-      categoryId: values.categoryId || null, brandId: values.brandId || null, unitId: values.unitId || null,
+      ...fields, barcode: fields.barcode || null, description: fields.description || null,
+      categoryId: fields.categoryId || null, brandId: fields.brandId || null, unitId: fields.unitId || null,
+      ...(electronics ? { warrantyDays: Number(warrantyDays) } : {}),
       ...(item ? { version: recordVersion } : {}),
     }
     try {
@@ -209,6 +215,10 @@ function ProductForm({ token, scope, item, editable, back, onDirty, onSaved }: P
           <Field label={`Retail price (${business.currency})`} error={errors.price?.message}><input {...form.register('price')} inputMode="decimal" required /></Field>
           {canViewCost && <Field label={`Purchase cost (${business.currency})`} error={errors.cost?.message}><input {...form.register('cost')} inputMode="decimal" required /></Field>}
           <Field label="Reorder level" error={errors.reorderLevel?.message}><input {...form.register('reorderLevel')} inputMode="decimal" required /></Field>
+          {electronics && <Field label="Warranty period (days)" error={errors.warrantyDays?.message}>
+            <input {...form.register('warrantyDays')} inputMode="numeric" required maxLength={4} />
+            <small>Enter 0 for future sales without coverage.</small>
+          </Field>}
           <Field label="Description" wide error={errors.description?.message}><textarea {...form.register('description')} rows={3} maxLength={2000} /></Field>
         </fieldset>
         {canWrite && <div className="editor-actions">

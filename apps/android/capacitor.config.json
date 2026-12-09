@@ -1,0 +1,9 @@
+{
+  "appId": "com.pospro.android",
+  "appName": "POS Pro",
+  "webDir": "dist",
+  "server": {
+    "hostname": "pos-pro.android.invalid",
+    "androidScheme": "https"
+  }
+}

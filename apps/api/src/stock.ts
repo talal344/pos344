@@ -11,7 +11,7 @@ export function payloadHash(payload: object): string {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
-export async function lockTransactionKey(client: PoolClient, businessId: string, namespace: 'sale' | 'receipt' | 'product' | 'customer', id: string) {
+export async function lockTransactionKey(client: PoolClient, businessId: string, namespace: 'sale' | 'receipt' | 'product' | 'customer' | 'purchase-order' | 'supplier' | 'inventory-document', id: string) {
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`pos:${businessId.toLowerCase()}:${namespace}:${id.toLowerCase()}`]);
 }
 
@@ -20,7 +20,8 @@ export function roundPositiveQuotient(value: bigint, divisor: bigint): bigint {
 }
 
 export function asQuantity(value: bigint): string {
-  return `${value / 1000n}.${String(value % 1000n).padStart(3, '0')}`;
+  const magnitude = value < 0n ? -value : value;
+  return `${value < 0n ? '-' : ''}${magnitude / 1000n}.${String(magnitude % 1000n).padStart(3, '0')}`;
 }
 
 type Posting = { code: string; debit: bigint; credit: bigint };

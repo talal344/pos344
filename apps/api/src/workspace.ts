@@ -3,17 +3,20 @@ import { Database } from '@pos-pro/database';
 import type { PoolClient } from 'pg';
 import type { z } from 'zod';
 import type { Identity } from './auth.js';
-import type { onboarding } from './contracts.js';
-import { ApiError, missing } from './errors.js';
+import type { checkoutTaxUpdate, onboarding } from './contracts.js';
+import { ApiError, conflict, missing } from './errors.js';
 
 export type LocationOption = { id: string; name: string; code: string };
 export type BusinessScope = {
   id: string;
   name: string;
   category: string;
+  modules: string[];
   country: string;
   currency: string;
   timeZone: string;
+  taxRateBps: number;
+  checkoutAccess: { state: 'active' | 'paused' | 'expired'; offline: boolean };
   role: string;
   permissions: string[];
   branches: Array<LocationOption & { warehouses: LocationOption[] }>;
@@ -37,6 +40,11 @@ export async function assertLocation(client: PoolClient, businessId: string, tab
   if (!rowCount) missing(table === 'branches' ? 'Branch not found.' : 'Warehouse not found.');
 }
 
+export async function lockCheckoutPricing(client: PoolClient, businessId: string, mode: 'shared' | 'exclusive') {
+  const lock = mode === 'shared' ? 'pg_advisory_xact_lock_shared' : 'pg_advisory_xact_lock';
+  await client.query(`SELECT ${lock}(hashtextextended($1, 0))`, [`pos:${businessId.toLowerCase()}:checkout-tax`]);
+}
+
 async function saveUser(client: PoolClient, identity: Identity): Promise<void> {
   await client.query(`
     INSERT INTO users (id, email, full_name) VALUES ($1, $2, $3)
@@ -47,7 +55,9 @@ async function saveUser(client: PoolClient, identity: Identity): Promise<void> {
 
 async function listBusinesses(client: PoolClient, userId: string, businessId: string | null = null): Promise<BusinessScope[]> {
   const { rows } = await client.query<BusinessScope>(`
-    SELECT b.id, b.name, b.industry AS category, b.country, b.currency, b.time_zone AS "timeZone", r.name AS role,
+    SELECT b.id, b.name, b.industry AS category, business_enabled_modules(b.id) AS modules,
+      b.country, b.currency, b.time_zone AS "timeZone", b.tax_rate_bps AS "taxRateBps", r.name AS role,
+      business_checkout_access(b.id) AS "checkoutAccess",
       ARRAY(SELECT rp.permission_key FROM role_permissions rp
             WHERE rp.business_id = b.id AND rp.role_id = r.id ORDER BY rp.permission_key) AS permissions,
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', br.id, 'name', br.name, 'code', br.code, 'warehouses',
@@ -67,8 +77,19 @@ async function listBusinesses(client: PoolClient, userId: string, businessId: st
 export class WorkspaceService {
   constructor(@Inject(Database) private readonly database: Database) {}
 
+  industryPresets(identity: Identity) {
+    return this.database.asUser(identity.id, async (client) => {
+      const { rows: presets } = await client.query('SELECT code, label, module_code AS "moduleCode" FROM industry_presets ORDER BY display_order');
+      const { rows: modules } = await client.query('SELECT code, label FROM industry_modules ORDER BY label');
+      return { presets, modules };
+    });
+  }
+
   profile(identity: Identity) {
-    return this.database.asUser(identity.id, async (client) => ({ ...identity, businesses: await listBusinesses(client, identity.id) }));
+    return this.database.asUser(identity.id, async (client) => {
+      const { rows: [access] } = await client.query<{ administrator: boolean }>('SELECT is_platform_administrator() AS administrator');
+      return { ...identity, platformAdministrator: access?.administrator ?? false, businesses: await listBusinesses(client, identity.id) };
+    });
   }
 
   register(identity: Identity, input: z.output<typeof onboarding>) {
@@ -85,10 +106,29 @@ export class WorkspaceService {
     });
   }
 
-  async inBusiness<T>(identity: Identity, businessId: string, permission: string,
+  updateCheckoutTax(identity: Identity, businessId: string, input: z.output<typeof checkoutTaxUpdate>) {
+    return this.inBusiness(identity, businessId, 'settings.manage', async (client) => {
+      await lockCheckoutPricing(client, businessId, 'exclusive');
+      const { rows: [saved] } = await client.query<{ taxRateBps: number }>(`
+        UPDATE businesses SET tax_rate_bps = $2
+        WHERE id = $1 AND tax_rate_bps = $3 RETURNING tax_rate_bps AS "taxRateBps"
+      `, [businessId, input.taxRateBps, input.expectedTaxRateBps]);
+      if (!saved) conflict('TAX_RATE_CHANGED', 'The checkout tax rate changed. Review the current rate before saving.');
+      if (input.taxRateBps !== input.expectedTaxRateBps) {
+        await audit(client, { businessId, actorId: identity.id, action: 'update_checkout_tax', entityType: 'business', entityId: businessId,
+          details: { previousTaxRateBps: input.expectedTaxRateBps, taxRateBps: input.taxRateBps } });
+      }
+      return saved;
+    });
+  }
+
+  async inBusiness<T>(identity: Identity, businessId: string, permission: string | readonly string[],
     work: (client: PoolClient, membership: Membership) => Promise<T>): Promise<T> {
     const result = await this.database.asBusiness(identity.id, businessId, async (client, membership) => {
-      if (!membership.permissions.includes(permission)) throw new ApiError(403, 'PERMISSION_REQUIRED', 'Your role does not allow this action.');
+      const accepted = typeof permission === 'string' ? [permission] : permission;
+      if (!accepted.some((grant) => membership.permissions.includes(grant))) {
+        throw new ApiError(403, 'PERMISSION_REQUIRED', 'Your role does not allow this action.');
+      }
       return work(client, membership);
     });
     if (result === null) missing('Business not found.');

@@ -11,7 +11,7 @@ WHERE name IN ('Business Owner', 'Business Admin', 'Branch Manager')
 
 -- Business onboarding grants all permissions to its administrative roles.
 -- Extend the read-only defaults for new roles without changing onboarding's grants.
-CREATE FUNCTION grant_customer_read_to_staff() RETURNS trigger LANGUAGE plpgsql
+CREATE FUNCTION pos.grant_customer_read_to_staff() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, pos, pg_temp AS $$
 BEGIN
     INSERT INTO role_permissions (business_id, role_id, permission_key)
@@ -24,7 +24,7 @@ CREATE TRIGGER default_staff_customer_read AFTER INSERT ON roles
 FOR EACH ROW WHEN (NEW.name IN ('Cashier', 'Salesperson', 'Accountant', 'Auditor'))
 EXECUTE FUNCTION grant_customer_read_to_staff();
 
-CREATE TABLE customers (
+CREATE TABLE pos.customers (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     business_id uuid NOT NULL REFERENCES businesses(id),
     name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 120),

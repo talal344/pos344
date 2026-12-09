@@ -1,0 +1,63 @@
+name: Windows preview installer
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-preview.yml'
+      - 'apps/desktop/**'
+      - 'apps/web/**'
+      - 'packages/sync-engine/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'tsconfig.base.json'
+      - 'turbo.json'
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: Public API URL
+        required: true
+      supabase_url:
+        description: Public Supabase URL
+        required: true
+      supabase_publishable_key:
+        description: Supabase publishable key for the renderer
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build preview installer
+        env:
+          VITE_API_URL: ${{ inputs.api_url || 'https://api.example.invalid/api' }}
+          VITE_SUPABASE_URL: ${{ inputs.supabase_url || 'https://auth.example.invalid' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.supabase_publishable_key || 'sb_publishable_windows_smoke' }}
+        run: pnpm --filter @pos-pro/desktop package:win
+      - name: Install and smoke test
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem apps/desktop/dist/windows/preview -Filter '*-Setup.exe' | Select-Object -First 1
+          if (!$installer) { throw 'The Windows installer was not built.' }
+          $destination = Join-Path $env:RUNNER_TEMP 'pos-pro-preview'
+          $result = Start-Process $installer.FullName -ArgumentList "/S /D=$destination" -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "NSIS exited with $($result.ExitCode)" }
+          $env:POS_DESKTOP_SMOKE_EXECUTABLE = Join-Path $destination 'POS Pro Preview.exe'
+          pnpm --filter @pos-pro/desktop test:smoke
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: pos-pro-windows-preview-x64
+          path: apps/desktop/dist/windows/preview/*-Setup.exe
+          if-no-files-found: error

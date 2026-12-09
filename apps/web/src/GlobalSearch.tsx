@@ -3,12 +3,12 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Package, Search, UserRound } from 'lucide-react'
 import { endpoint, request } from './api'
 import type { Customer, Page, Product, WorkspaceScope } from './api'
-import { availableMenus, customerTab, menu, menuLeaves, productTab } from './navigation'
-import type { TabId } from './navigation'
+import { customerTab, menuLeaves, productTab } from './navigation'
+import type { MenuItem, TabId } from './navigation'
 import { Empty, ErrorNotice, Modal } from './ui'
 
-export function GlobalSearch({ token, scope, onClose, onSelect }: {
-  token: string; scope: WorkspaceScope; onClose: () => void; onSelect: (tab: TabId, label?: string) => void
+export function GlobalSearch({ token, scope, menus, onClose, onSelect }: {
+  token: string; scope: WorkspaceScope; menus: MenuItem[]; onClose: () => void; onSelect: (tab: TabId, label?: string) => void
 }) {
   const [query, setQuery] = useState('')
   const normalized = query.trim()
@@ -27,7 +27,7 @@ export function GlobalSearch({ token, scope, onClose, onSelect }: {
     }), { signal }),
     enabled: normalized.length > 1 && business.permissions.includes('customers.read'),
   })
-  const actions = menuLeaves(availableMenus(menu, business.permissions)).filter((item) => item.label.toLowerCase().includes(normalized.toLowerCase()))
+  const actions = menuLeaves(menus).filter((item) => item.label.toLowerCase().includes(normalized.toLowerCase()))
   const select = (tab: TabId, label?: string) => { onSelect(tab, label); onClose() }
 
   return <Modal title="Search workspace" description="Find products, customers, and available actions." onClose={onClose}>
@@ -38,7 +38,7 @@ export function GlobalSearch({ token, scope, onClose, onSelect }: {
       {actions.length > 0 && <div className="search-results"><h3>Actions</h3>
         {actions.map((item) => {
           const Icon = item.icon
-          return <button key={item.label} className="result-button" type="button" onClick={() => { if (item.tab) select(item.tab) }}><Icon size={17} />{item.label}<ArrowUpRight size={14} /></button>
+          return <button key={`${item.label}:${item.tab}`} className="result-button" type="button" onClick={() => { if (item.tab) select(item.tab) }}><Icon size={17} />{item.label}<ArrowUpRight size={14} /></button>
         })}
       </div>}
       {!!products.data?.items.length && <div className="search-results"><h3>Products</h3>

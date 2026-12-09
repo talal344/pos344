@@ -34,8 +34,690 @@
 ## Local verification - 2026-12-06
 - pnpm 10.34.9 was activated through Corepack on Node.js 22.23.0.
 - `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` passed. Unit tests passed across the API, database package, and synchronization engine; the native PostgreSQL integration case was skipped because no integration database was configured.
-- Docker, the Supabase CLI, and `pg_isready` are not installed in this environment, so local Supabase provisioning, database integration, seed verification, and Playwright end-to-end verification remain pending here.
+- The initial pass used workspace checks only. The Core POS verification below used the native loopback services available on this host.
+
+## Core POS customer and tender milestone - 2026-12-06
+
+- Verified the existing customer feature and corrected the schema qualification in migration `0003_customers.sql`. PostgreSQL had rejected the migration and rolled it back because the unqualified table creation targeted `pg_catalog`. The corrected migration applied to a seeded database previously at `0002`.
+- Added card and bank transfer recording to New POS Sale. A cashier verifies payment externally and supplies the transaction reference. Receipts and history show the method and reference. Cash checkout still supports offline queuing and reconnection.
+- Migration `0004_sale_tenders.sql` provisions Card Clearing and Bank Transfers accounts for existing and new businesses. It enforces a single tender per sale, rejects duplicate external references within a business and method, and validates the assigned debit account at commit. A duplicate reference rolls back the stock, counter and posting changes. Existing cash command hashes and receipt payloads are preserved.
+- Linting, strict type checking, workspace tests, and production builds passed on Node.js 22.23.0 and pnpm 10.34.9. The web build continues to report two non-fatal Rollup warnings about Zod annotations.
+- PostgreSQL integration passed all seven tests. HTTP integration with local Supabase Auth verified tenant and role isolation, customer purchase history, cash concurrency, external reference validation, tender idempotency, duplicate-reference rollback, exact account postings, and rejection of a balanced journal with an invalid tender line.
+- All six Playwright tests passed in installed Chrome with the built web client, API, local Supabase Auth and PostgreSQL. They covered nested top menus, mobile overflow navigation, catalog edits, onboarding, cash checkout and offline restart recovery, and card and bank transfer receipt details.
+
+### Verification commands
+
+Use the isolated database and Auth environment in [TESTING.md](TESTING.md). This run used native loopback services and installed Chrome.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+CI=1 PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e
+git diff --check
+```
+
+The upgrade ran on a previously seeded database. A repeat run reported current migrations and recognized the existing seed data. The original Master Development Prompt was unavailable in the project documentation. The roadmap and architecture guided the milestone selection.
+
+Payment-provider processing, settlement reconciliation, split payments, and guided resolution of rejected payments are pending. A payment confirmed externally can still require manual reconciliation if POS Pro rejects checkout after a stock or price change. Hosted deployment, Docker image verification and physical printing require their target environments.
+
+## Core POS tax and discount milestone - 2026-12-06
+
+- Added a business-wide tax-exclusive rate under Settings → Checkout → Checkout Tax. Users with `settings.manage` can update it, and changes are audited. Business Owners, Business Admins, and Branch Managers can apply a fixed checkout discount through `sales.discount`.
+- Checkout rounds each extended product line to minor units, subtracts the permitted discount, and rounds tax on that subtotal. The API validates the quoted rate and payment amount before posting. Receipts preserve the applied rate and discount. Dashboard revenue excludes collected tax.
+- Migration `0005_sale_pricing.sql` gives previous sales zero tax and discount and provisions Sales Tax Payable. PostgreSQL restricts tax settings and discounts by role and rejects mismatched tender, tax, or revenue postings. Retrying an accepted command returns its original receipt. An unposted command with a stale rate is retained for review.
+- The forward migration applied to the existing seeded database. A second migration and seed pass reported current migrations and reused the existing demo records. Native PostgreSQL integration passed all eight tests, and API integration passed all three tests with local Supabase Auth. Coverage included stale-rate rejection, permission boundaries, half-cent rounding, exact journal postings, and replay after rate changes.
+- All seven Chrome tests passed with the built client and loopback services. Coverage included desktop nested menus, mobile top overflow, cash and offline recovery, card and bank transfer receipts, and the tax and discount breakdown in screen and print layouts. Linting, type checking, workspace tests, and production builds passed. The build still reports two non-fatal Rollup warnings about Zod annotations.
+
+### Verification commands
+
+Run with the isolated Auth and PostgreSQL settings described in [TESTING.md](TESTING.md). This run used native loopback services, Node.js 22.23.0, pnpm 10.34.9, and installed Chrome.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+CI=1 PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e
+git diff --check
+```
+
+The repository roadmap guided this milestone because the original Master Development Prompt is unavailable. This release uses one business-wide rate and fixed discounts. Product tax classes, exemptions, tax-inclusive prices, percentage discounts, promotion rules, and guided review of rejected payments remain pending. Hosted deployment, Docker images, and physical printing still require verification in their target environments.
+
+## Core POS split payments milestone - 2026-12-06
+
+- Added **Split payment** in New POS Sale. Operators can combine cash, card, and bank transfers across up to ten payments, including several externally confirmed payments of the same method. The editor shows the exact amount left to allocate, and printable receipts show each payment and applicable reference.
+- Migration `0006_split_tenders.sql` preserves historical payment rows and reconciles each method to its tender account. Duplicate external references or mismatched allocations roll back the sale, inventory, numbering, and ledger work together. Existing single-payment commands retain their retry identity. Split commands can safely replay with the same allocations in a different order.
+- Applied the forward migration to the seeded integration database and to the localhost development database. The repeat seed recognized its existing data. All eight PostgreSQL checks and four API checks passed. The API covered tax and discount reconciliation, repeated methods, concurrent retry, duplicate-reference rollback, and rejection of extra payments or incorrect tender postings.
+- All eight Chrome tests passed. Coverage included desktop nested menus, mobile top overflow, offline cash recovery, single payments, exact split allocation, and the split breakdown in sales history and print layout.
+- Linting, type checking, workspace tests, and production builds passed on Node.js 22.23.0 and pnpm 10.34.9. The web build still reports two non-fatal Rollup warnings about Zod annotations.
+
+### Verification commands
+
+Use the isolated Auth and PostgreSQL environment in [TESTING.md](TESTING.md). Separate test ports kept the development app available.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm --filter @pos-pro/web build
+git diff --check
+```
+
+Split payment entry requires a connection. Submitted commands use the existing retry queue after interruptions. Card and bank transfer authorization and settlement take place outside POS Pro. Guided reconciliation, provider integrations, physical printing, Docker image verification and hosted staging remain open.
+
+## Phase 3 inventory and purchases - 2026-12-06
+
+- Completed the Phase 3 purchase and inventory workflows. The Purchases menu contains suppliers, purchase orders and goods received notes. Orders support partial receipts, exact unit costs and cancellation of unreceived quantities. The Inventory menu contains warehouse transfers, adjustments, counts, movement history, batch and serial history, expiry filters, and valuation. Administrators can add warehouses from Settings.
+- Posted receiving, transfers, adjustments and counts now update warehouse balances and immutable movements in the same transaction. Purchasing posts Inventory against Goods Received Not Invoiced. Transfers preserve carrying value, and adjusting counts post only their variance. Checkout automatically uses eligible batches and serials and records the chosen identifiers on the receipt.
+- Migrations `0007_inventory_purchases.sql`, `0008_stock_traceability.sql` and `0009_inventory_reconciliation.sql` applied to a test database seeded through `0006` and to the localhost development database. Reapplying migrations and rerunning the seed preserved existing data. The local API health check passed.
+- Linting, type checking, unit tests, and production builds passed. All eight PostgreSQL checks, five API checks and nine Chrome tests passed. API coverage includes retrying a receipt, rejecting over-receipts and stale counts, blocking expired sales, tracing transferred serials, rejecting extra journal lines, and reconciling both warehouses to movements and the general ledger. Chrome verified the purchase-to-valuation workflow, existing nested top menus and mobile overflow navigation, and offline cash recovery.
+
+### Verification commands
+
+Use the isolated Auth and PostgreSQL environment in [TESTING.md](TESTING.md). The upgrade fixture was seeded at migration `0006` before applying Phase 3. Browser checks used installed Chrome and separate ports alongside the local development app.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm build --force
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+Checkout allocates traceable stock automatically, and each inventory document accepts one allocation group per product. Enter separate receipts for additional batches of the same product. Supplier invoicing, settlement and financial reversals remain in Phase 4. The build still reports two non-fatal Rollup warnings about Zod annotations. Physical printing, hosted staging and Docker image verification remain open release checks.
+
+## Phase 4 full-sale returns - 2026-12-07
+
+- Added full returns from the original sale receipt and a printable return receipt under Sales → Transactions → Sale Returns. A return restores quantities, original carrying value, and batch or serial allocations in the selling warehouse. The original receipt remains available and shows its returned status.
+- Migrations `0010_full_sale_returns.sql` and `0011_sale_return_journal_compatibility.sql` add authorized, idempotent posting of a separate reversal journal. The original cash, card, bank transfer, revenue, tax, inventory, and cost postings are reversed exactly. Noncash refunds require recorded external references. The second migration preserves same-statement stock movement and journal creation.
+- Verified migration and seed repeatability on the isolated Phase 3 database. Applied both migrations to the localhost development database and verified API health.
+- Linting, type checking, unit tests, nine PostgreSQL checks and six API checks passed. Integration coverage includes refunded tax from the original sale, restored serials, repeated requests, rejected duplicate references, permission checks, protected reversal journals, and updated dashboard revenue.
+- All ten Chrome tests passed. The browser verified posting a cash return from Sales History, the printable return receipt, the new nested Sales menu, and the prior checkout and inventory workflows.
+
+### Verification commands
+
+Use the isolated Auth and PostgreSQL environment in [TESTING.md](TESTING.md).
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm build --force
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+The first Phase 4 workflow supports a full return per sale. Archived products and serials already in stock block posting. Cash and external refunds are confirmed by the operator before recording. The production web build still reports two non-fatal Rollup warnings about Zod annotations. Provider automation, partial returns, payables and receivables, registers, closing, statements, and exports remain pending.
+
+## Phase 5 synchronization and receipt recovery - 2026-12-07
+
+- The sale status button opens Sale Synchronization. Its recent receipts can be reopened and printed after the browser restarts and reconnects. Each lookup uses the existing receipt endpoint and its sales permission.
+- Upgraded the IndexedDB outbox in place. The latest 20 receipt references per API, user, and business contain an ID, invoice number, and synchronization time. Saving a reference and removing the accepted command share one transaction. Existing pending commands and the previous last synchronization time survive the upgrade.
+- Verified that a queued cash sale survived restart and opened its official receipt after reconnection. A separate Chrome test changed the product price before replay and verified that the original command and server reason remained available after restart. The rejected command created no sale.
+- Lint, type checking, unit tests, and the production build passed. All 9 PostgreSQL checks, 6 API checks, and 11 Chrome tests passed, including desktop nested menus and mobile top navigation. Database provisioning, migration status, and seeding passed on the isolated test database. The localhost API reported a healthy database.
+- Cash checkout during an interruption requires an open, previously verified workspace and an available product. A fresh launch requires a connection to verify the session. Authorized offline catalog caching, device authorization, offline leases, and manager reconciliation remain open.
+- The production build emitted two known non-fatal Rollup warnings about Zod annotations. The milestone used local browser and service checks. Hosted deployments and physical devices remain release checks.
+
+### Verification commands
+
+Use the isolated Auth and PostgreSQL environment in [TESTING.md](TESTING.md). Chrome ran on separate ports alongside the localhost development app.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm build --force
+curl -fsS -o /dev/null -w 'Web HTTP %{http_code}\n' http://127.0.0.1:5173/
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Phase 4 and 5 completion - 2026-12-07
+
+- Completed full and partial returns, supplier invoicing and payables, credit checkout and customer receivables, cash register shifts, period closing, financial statements, and CSV export. Supplier invoices match posted goods receipts. Corrections post linked reversal journals. Partial returns restore the original warehouse's tracked stock and allocate exact tax, discount, tender and cost amounts across return receipts.
+- Completed approved browser enrollment, warehouse catalog preparation, signed leases and cash sale commands, restart recovery, and manager dispositions for rejected sales. The outbox preserves the original command and disposition. A server transaction prevents a resolved command from posting later.
+- The browser saves one prepared warehouse per account. The lease permits walk-in cash checkout for up to eight hours and ends by business-local midnight. The server applies current pricing and stock rules at replay. A cashier reconnects with the same verified account to post and open an official receipt. Register shifts reconcile cash from sale and return journals posted while the drawer was open.
+- Applied migrations `0012` through `0019` to the existing localhost development database and the isolated upgrade database. Verified a clean install and demo seed in a separate database. Repeat migration and seed checks preserved the seeded records.
+- Fixed the Settings submenu placement, the credit tender validator used by existing journals, and the test sequencing for saved product setup. Desktop and mobile navigation checks passed.
+- All 9 PostgreSQL checks, 11 API checks, and 14 Chrome tests passed. Browser coverage includes catalog preparation, offline startup, signed cash replay, receipt recovery, and price-conflict resolution.
+
+## Phase 6 Electron desktop shell - 2026-12-07
+
+- Added a bundled Electron preview of the workspace, an isolated renderer, and a system print bridge for sale receipts, return receipts and inventory documents. The bundled shell runs on the dedicated `pos-pro://app` origin and the development mode can use the running loopback web app.
+- Verified the Electron shell launch and secure print IPC on macOS with a simulated printer response. Unit tests cover asset routing and blocked navigation origins.
+- Lint, type checking, unit tests, the forced production build, the desktop smoke test, and the final diff check passed. The existing localhost web server returned HTTP 200 and the API reported a healthy PostgreSQL connection.
+- SQLite, the Windows NSIS installer and updates, production signing, and physical Windows printer and scanner checks remain pending. Windows release acceptance requires a Windows test host and the release signing credentials.
+
+### Verification commands
+
+Run database and browser tests against the isolated services described in [TESTING.md](TESTING.md). Browser checks use separate localhost ports alongside the development app. The web build reports two existing non-fatal Rollup warnings about Zod annotations.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm build --force
+pnpm --filter @pos-pro/desktop test:smoke
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Phase 6 SQLite checkout queue - 2026-12-07
+
+- Routed Electron checkout to SQLite in the desktop profile. The main process validates the origin, sender frame and input for each storage operation. The shared renderer still submits the same sale command to the API. Browser checkout continues to use IndexedDB.
+- Desktop checkout imports each API, account and business scope from the previous IndexedDB queue once. The import preserves commands and retry state, manager resolutions, receipt references and the last synchronization time. The import marker and its records commit together. The SQLite acknowledgement stores the receipt reference and removes the command in one transaction.
+- The local database contains checkout commands and receipt references. The renderer manages Supabase sessions, device signing keys and the signed warehouse catalog.
+- Lint, type checking, unit tests, and the production build passed. All 9 PostgreSQL checks, 11 API checks and 14 Chrome tests passed. The Electron checkout test passed on rerun after correcting the receipt locator. It verified automatic IndexedDB import, offline cash persistence, and the official receipt after restart. The packaged Electron smoke test verified SQLite reopen, application-origin IPC and print dispatch.
+
+### Verification commands
+
+Use the isolated Auth and PostgreSQL setup from [TESTING.md](TESTING.md). Build the desktop bundle before running the Electron checkout test. The full browser command enables that test alongside the Chrome regression suite on separate localhost ports.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e tests/e2e/desktop-checkout.spec.ts
+pnpm --filter @pos-pro/desktop test:smoke
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+At this milestone the Windows NSIS installer and updates were still pending. The local Electron checks used macOS. The Node.js test runner emits an experimental SQLite warning, and the web build reports two non-fatal Rollup warnings about Zod.
+
+## Phase 6 Windows installer and updates - 2026-12-07
+
+- Built the unsigned Windows x64 NSIS installer at `apps/desktop/dist/windows/preview/POS-Pro-Preview-0.1.0-Windows-x64-Setup.exe`. It installs per user with a separate preview identity and profile. The unpacked Windows executable is x86-64. Inspection of its application archive confirmed the sandboxed preload, bundled main process and renderer. The preview archive contains no update configuration or environment files.
+- Added signed release packaging and manual update check, download, and restart in **Help → About**. The updater is enabled in signed Windows builds with a configured HTTPS feed. Windows Authenticode and the configured publisher are checked before installation. Restart is disabled while there are unsaved workspace changes. The installer preserves the SQLite profile.
+- Added a manual Windows workflow to build and install the preview, launch its smoke test, and retain the installer. Fixed the existing browser CI setup to generate the server-only test key used by approved offline device workflows.
+- Lint, type checking, unit tests, production build, dependency audit, 9 PostgreSQL checks, 11 API checks, 14 Chrome tests and the Electron checkout test passed. The browser tests verified nested horizontal navigation and the mobile top overflow menu. The staged Electron preview opened, dispatched simulated printing, rejected the update command, and kept pending sales, recent receipts and manager dispositions across restarts.
+- The Master Development Prompt is absent from this checkout. The implementation used the scope and acceptance criteria in the roadmap, architecture, testing and deployment docs.
+- Pending release checks require a Windows host, a signing identity, an HTTPS update feed and physical peripherals. The preview was cross-built on macOS. Installed Windows startup, an upgrade between two signed versions, and printer and scanner output await verification. The manual Windows workflow awaits its first runner execution. The preview embeds the public endpoints from the build environment. This local build expects the configured local services. Known build messages are the Zod Rollup annotation warnings and the default Electron icon for the installer. Desktop unit tests emit Node's experimental SQLite warning.
+
+### Verification commands
+
+Use the isolated database and Auth setup in [TESTING.md](TESTING.md) for the integration and browser commands. The release build command and Windows verification procedure are in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm audit --prod --audit-level=high
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm --filter @pos-pro/desktop package:win
+POS_DESKTOP_SMOKE_APP_DIR="$PWD/apps/desktop/dist/windows-app/preview" pnpm --filter @pos-pro/desktop test:smoke
+file apps/desktop/dist/windows/preview/*-Setup.exe
+file 'apps/desktop/dist/windows/preview/win-unpacked/POS Pro Preview.exe'
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+The signed packaging command also rejected a non-HTTPS feed before building.
+
+```bash
+POS_WINDOWS_UPDATE_URL=http://updates.example.test/ pnpm --filter @pos-pro/desktop package:win --signed
+```
+
+## Phase 7 Android preview - 2026-12-07
+
+- Added the Capacitor Android app with the shared POS workspace and horizontal menus. It targets Android 16 (API 36) and has a minimum API of 26. The initial Android build uses separate local app data and serves its bundled workspace over the reserved app origin.
+- Supabase sessions use AES-GCM in private Android preferences with a key generated in Android Keystore. The emulator smoke test verified encryption on disk, persistence through a process restart, and deletion using a synthetic marker and public placeholder endpoint values.
+- Checkout opens the native camera scanner and sends the decoded barcode to product search. Android requires an already verified account. Account creation and recovery continue through the web app. The shared IndexedDB catalog and checkout queue are included in the APK.
+- Built the debug APK at `apps/android/android/app/build/outputs/apk/debug/app-debug.apk` and the unsigned release bundle at `apps/android/android/app/build/outputs/bundle/release/app-release.aab`. APK signature verification, AAB archive verification, native lint, and the emulator smoke test passed. The smoke test opened and dismissed the native camera scanner. Lint, type checking, unit tests, production build, dependency audit, 9 PostgreSQL checks, 11 API checks, 14 Chrome tests and the Electron checkout test passed. Desktop nested menus and the mobile top overflow menu passed their regressions. The Electron smoke test passed.
+- The verification APK contains placeholder public endpoints. Build with reachable HTTPS configuration to sign in and test live checkout. Native SQLite, Bluetooth printing, native email redirects, physical barcode decoding, and signed Android release acceptance remain open. Windows installation, signed upgrade and physical peripheral verification remain open alongside Android work.
+
+### Verification commands
+
+Set JDK 21 and Android SDK 36 as described in [DEPLOYMENT.md](DEPLOYMENT.md). For the isolated Android build and emulator smoke test the public renderer settings were `VITE_API_URL=https://api.example.invalid/api`, `VITE_SUPABASE_URL=https://auth.example.invalid`, and `VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_android_build_check`. Use the isolated Auth and PostgreSQL environment in [TESTING.md](TESTING.md) for browser and API tests.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm audit --prod --audit-level=high
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm --filter @pos-pro/desktop test:smoke
+pnpm --filter @pos-pro/android apk:debug
+pnpm --filter @pos-pro/android bundle:release
+pnpm --filter @pos-pro/android exec node scripts/gradle.mjs lintDebug
+ANDROID_SERIAL=emulator-5580 pnpm --filter @pos-pro/android test:smoke
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose apps/android/android/app/build/outputs/apk/debug/app-debug.apk
+unzip -tq apps/android/android/app/build/outputs/bundle/release/app-release.aab
+"$JAVA_HOME/bin/jarsigner" -verify apps/android/android/app/build/outputs/bundle/release/app-release.aab
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Phase 8 platform subscriptions - 2026-12-07
+
+- Added a separate `/admin` console with horizontal navigation, a nested Businesses menu, subscription search, versioned editing, and recent change history. The operator grants and revokes platform administration by verified Supabase user ID.
+- Existing businesses and new onboarding receive the active Offline checkout plan with no expiry. The Standard plan supports connected checkout. A manual pause or expiration blocks new sales. Signed offline authorization requires the Offline checkout plan and expires by the earlier subscription boundary.
+- PostgreSQL applies each subscription change and its audit event atomically. Tenant memberships still control operational data access. Original receipts and retry acknowledgements stay available when checkout is paused. Offline devices can retain an already issued lease until expiry or reconnection. The server applies the current subscription when the device replays a new sale.
+- Applied migrations `0020` and `0021` to the local development database and verified API health. Verified an isolated upgrade and a clean install with repeatable migration and seeding. The clean check exercised idempotent administrator grants and revocation.
+- Lint, type checking, unit tests, production build, 10 PostgreSQL checks, 12 API checks, all 16 end-to-end tests and the Electron smoke test passed. The platform Chrome test saved a pause, opened its audit history and denied an ordinary tenant account. Browser tests also verified the desktop nested menus and mobile top overflow menu. The production build still reports the known non-fatal Zod annotations from Rollup.
+- Pending Phase 8 work includes payment provider billing events, wider plan entitlements, marketing and support. The operator must grant the intended administrator before using the console with a real account. Windows and Android release acceptance remain open.
+
+### Verification commands
+
+Use the isolated PostgreSQL and Auth environment from [TESTING.md](TESTING.md). For a clean database check begin with a new local database, point both database URLs at it, and repeat provisioning, migration and seed commands. The platform grant test uses `TEST_PLATFORM_USER_ID` set to an isolated test UUID.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+pnpm platform:admin grant "$TEST_PLATFORM_USER_ID"
+pnpm platform:admin revoke "$TEST_PLATFORM_USER_ID"
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm --filter @pos-pro/desktop test:smoke
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Phase 9 apparel catalog - 2026-12-07
+
+- Added **Products → Product Catalog → Apparel Styles** for Clothing businesses. Staff can create and search styles, add size/color SKUs with independent barcodes and prices, view each SKU's stock in the selected warehouse, and open its ordinary product record.
+- Each variant and its product commit together. PostgreSQL rejects duplicate size/color combinations and cross-business references. Catalog permissions gate writes and purchase cost. Receiving, barcode search, checkout and receipts use the existing SKU and product ID.
+- Applied migration `0022` to the isolated test database and the localhost development database. Provisioning, repeatable seeding and localhost API health passed. Existing product and inventory records remain available.
+- Lint, type checking, unit tests, production build, 11 PostgreSQL checks, 13 API checks, all 17 end-to-end tests and the Electron smoke test passed. The apparel browser test received three units for one size, sold it by barcode, verified the SKU on the receipt, and checked that the other size's stock stayed at zero. Desktop nested menus and mobile top navigation passed. The web build reports the existing non-fatal Zod annotation warnings.
+- Corrected the apparel browser receipt assertion to match the product and SKU as rendered. The external-payment regression now creates and stocks its own SKU so repeated test runs can complete both payments.
+- Later apparel work covers editing style details, grouping existing SKUs and bulk variant creation. Specialized retail, pharmacy, restaurant, electronics, wholesale, services and HR workflows remain open. Earlier Windows, Android and SaaS release work remains listed in [ROADMAP.md](ROADMAP.md).
+
+### Verification commands
+
+Use the isolated Auth and PostgreSQL setup from [TESTING.md](TESTING.md).
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm --filter @pos-pro/desktop test:smoke
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Phase 9 electronics serial warranties - 2026-12-07
+
+- Electronics businesses can set a warranty period in the product editor and use **Sales → Transactions → Serial Warranties** to find the sold serial and open its receipt.
+- A serialized sale saves the warranty duration and business-local receipt date in the same transaction as its stock allocation. Changing the product term applies to future sales. The lookup compares the saved end date against the business-local day and checks return allocations for the selected serial and original sale. Reselling a returned serial creates a separate history entry.
+- Migration `0023` ran on the isolated PostgreSQL database and the localhost development database. Local API health, provisioning and repeatable seeding passed. Existing receipts stay available, and historical sales without a saved warranty appear as unrecorded.
+- Lint, type checking, unit tests, production build, 12 PostgreSQL checks, 14 API checks, all 18 end-to-end tests and the Electron smoke test passed. The API verified that product edits and sale retries preserve the original term, a partial return affects only its selected serial, and a resale saves the updated term. Chrome configured a term, sold a serialized device, opened its receipt, and posted a return that updated the displayed status. The browser suite verified the desktop nested menus and the mobile top navigation. The build reports the existing non-fatal Zod annotation warnings.
+- Pending Phase 9 work includes warranty claims and repair history, along with specialized retail, pharmacy, restaurant, wholesale, services and HR workflows.
+
+### Verification commands
+
+Use the isolated Auth and PostgreSQL setup from [TESTING.md](TESTING.md).
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm --filter @pos-pro/desktop test:smoke
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Phase 9 restaurant table orders - 2026-12-07
+
+- Restaurant businesses can add tables by branch and use **Sales → Transactions → Table Orders** to hold, edit, reopen, cancel or settle an order. The table shows its active order warehouse and opens the last posted receipt. The workspace keeps its horizontal navigation and nested menus.
+- An open order stores exact product quantities and a revision. It reserves no inventory. Connected checkout checks current catalog price, sellable stock and ordinary sale rules. PostgreSQL validates the order revision and quantities and links the paid receipt in the same transaction as stock, tender and ledger posting.
+- Migration `0024` ran on the isolated PostgreSQL database and the existing localhost development database. Local API health passed. The 13 PostgreSQL checks verified role restrictions and cross-business isolation. The 15 API checks verified stale edits, mismatch rollback, one receipt across concurrent requests, exact inventory and receipt replay.
+- All 19 Chrome and Electron end-to-end checks passed. Chrome verified that a held order survives reload, that reopening checkout loads edited quantities, and that the table list opens the paid receipt. Existing desktop nested menus, mobile top navigation and offline checkout also passed.
+- Lint, type checking, unit tests, the forced production build and the Electron smoke test passed. The build reports the existing non-fatal Zod annotation warnings.
+- Table checkout needs a connection. Kitchen tickets and routing, recipe inventory, table layout and order transfers remain open. The repository roadmap and architecture supplied the scope because the original Master Development Prompt is unavailable in this checkout.
+
+### Verification commands
+
+Use the isolated Auth and PostgreSQL setup from [TESTING.md](TESTING.md).
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm --filter @pos-pro/desktop test:smoke
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Phase 10 sales forecast - 2026-12-08
+
+- **Dashboard → Analytics → Sales Forecast** shows the selected branch's estimated net revenue for 7 or 14 days. The chart distinguishes recorded and estimated amounts, and the daily tables show exact currency values.
+- The forecast uses 28 completed business-local dates, includes zero-sales days and deducts returns on their posting date. It requires a full window and at least seven days with recorded sales. A branch with limited history sees the history and a message explaining what is needed.
+- The read-only forecast uses the existing tenant-scoped schema. Its weekday averages treat holidays, promotions and unusual sales days like other dates in the window.
+- Lint, type checking, unit tests, the production build, and Electron smoke passed. The isolated database was current at migration `0024`. All 13 PostgreSQL and 16 API checks passed, including branch authorization, business-local date boundaries, and an exact 14-day estimate that excludes tax and accounts for returns. The localhost API health check passed.
+- All 20 Chrome and Electron end-to-end checks passed. They covered the nested forecast menu, horizon selection, daily history, the new-business empty state, and the existing mobile top navigation and checkout flows. The production build reports the existing non-fatal Zod annotation warnings.
+- Custom reports, communication providers and transaction integrations remain open in Phase 10. The remaining industry work and earlier release gates are listed in [ROADMAP.md](ROADMAP.md).
+
+### Verification commands
+
+Use the isolated Auth and PostgreSQL setup from [TESTING.md](TESTING.md).
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm --filter @pos-pro/desktop test:smoke
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Phase 10 reporting and integrations - 2026-12-08
+
+- **Dashboard → Analytics → Sales Report** supports an inclusive date range, one or all branches, day, week, month or branch grouping, and CSV. Reports use posted sales and return amounts and business-local dates. The transaction feed shares that read model and exposes a stable cursor for authorized imports.
+- Sale receipts offer **Email receipt** when the server has a provider configured and the cashier can read and write sales. The cashier reviews the address before sending. PostgreSQL records the request and provider acceptance. Retrying the same address reuses the provider request. Migration `0025` was applied to the test and localhost development databases.
+- All 13 PostgreSQL, 17 API and 21 Chrome/Electron end-to-end checks passed. The API verified all four report groupings, exact grouped returns, a cursor across eight transactions, and stable email retries through a loopback Resend-compatible fixture. Chrome verified the default daily report, branch grouping, CSV download and explicit receipt email confirmation. The desktop, mobile and offline regression checks passed.
+- Resend was chosen for the receipt email transport. Live inbox delivery still requires a verified sender and deployment credentials. Merchant authorization, settlement and reconciliation need a selected merchant provider, its contract and sandbox access.
+
+## Phase 11 local release verification - 2026-12-08
+
+- The release smoke command uses a production-mode API and local Auth. It validates security headers, tenant access, Swagger visibility and bounded concurrent reporting reads.
+- The restore drill takes PostgreSQL logical snapshots in an isolated environment, restores them to disposable databases, and validates migration checksums, sales, inventory, ledger reconciliation, restored tenant controls and Auth identities. It supports separate application and Auth databases.
+- Lint, type checking, unit tests, the production build, the localhost API health check and Electron smoke passed. The production dependency audit reported no known vulnerabilities. The production-mode smoke passed 160 authenticated reads across eight workers with p95 of 919 ms. The final PostgreSQL 17.9 drill restored the application and Auth snapshots in 4.6 seconds, checked 267 businesses and reconciled 1,754 receipts and their counters. These timings describe the seeded localhost environment. The production build reports the existing non-fatal Zod annotation warnings.
+- Production-equivalent load and independent security review, hosted deployment, scheduled encrypted backup and point-in-time recovery acceptance, and physical Windows and Android certification remain open. They require a staging target, backup infrastructure and access to the target devices.
+
+### Verification commands
+
+Use the isolated PostgreSQL and Auth setup from [TESTING.md](TESTING.md). Start the smoke API with the test environment and the production settings below. Use PostgreSQL tools that match the test server and supply the separate loopback Auth database for the restore drill if applicable.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+pnpm --filter @pos-pro/desktop test:smoke
+pnpm audit --prod --audit-level=high
+NODE_ENV=production HOST=127.0.0.1 PORT=3012 pnpm --filter @pos-pro/api start
+POS_RELEASE_API_URL=http://127.0.0.1:3012/api pnpm test:release
+pnpm db:restore:drill
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Android checkout, commercial support and industry workflows - 2026-12-08
+
+- **Phase 7** stores Android checkout commands, review outcomes and receipt references in private native SQLite. The first successful import preserves the existing WebView queue for the same scope. Native lint, the debug APK signature check and the unsigned release AAB archive check passed. The emulator verified encrypted session read and removal, stale SQLite revision rejection, a multibyte queue snapshot across process restart, receipt acknowledgement and camera activity return. The final smoke passed after restarting the emulator to clear an unresponsive System UI prompt when the scanner opened. The emulator used placeholder HTTPS endpoints. Physical checkout and offline replay still need staging credentials and devices.
+- **Phase 8** adds in-app support. Business managers use **Help → Support → Support Cases** to open cases, reply, resolve and reopen. Platform administrators use **Platform → Businesses → Support Cases** to review conversations and reply. Authorization is enforced in the API and PostgreSQL. Event versions and request IDs preserve the thread across concurrent changes and retries.
+- **Phase 9** adds dining areas and table positions, floor-plan order access, branch-scoped table transfer and a kitchen board with exact item revisions, superseded tickets and preparation status. Clothing managers can edit styles, attach existing SKUs and create a batch of size and color variants in one transaction. Electronics managers can open an eligible sold-serial claim and retain its repair notes and status history.
+- Migrations `0026` through `0031` were applied in the isolated test database and verified on the local development database. All 13 database checks and 17 API checks passed, including permission boundaries, case lifecycle, kitchen revisions, apparel rollback, and warranty intake and history. The running localhost API reported healthy. The production build still reports two non-fatal Zod annotation warnings.
+- The Chrome and Electron suite passed 21 checks on its first run with the new support screens. It caught a malformed business support URL. After fixing the URL, the focused browser rerun passed both the business and platform support workflows. All 22 distinct checks passed across the full run and focused rerun.
+- The production dependency audit reported no known vulnerabilities. The loopback production-mode smoke check completed 160 authenticated reads across eight workers with p95 of 703.7 ms. The PostgreSQL 17.9 restore drill checked 315 businesses and 1,854 reconciled receipts, including restored support and industry record summaries. Application and Auth snapshots restored and verified in 3.9 seconds.
+- The Windows x64 preview installer was rebuilt. The staged preview and standard Electron app both passed SQLite restart and print-bridge smoke tests on macOS. Windows installation and signed-upgrade acceptance require a Windows host and signing identity.
+
+### Verification commands
+
+Use the isolated PostgreSQL and Auth setup in [TESTING.md](TESTING.md). Use the Android SDK, Java and public renderer environment in [DEPLOYMENT.md](DEPLOYMENT.md). For a split local Auth database, set `POS_RESTORE_AUTH_DATABASE_URL` and use matching PostgreSQL client tools.
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e --grep 'nested Help menu|separate platform console'
+pnpm audit --prod --audit-level=high
+NODE_ENV=production HOST=127.0.0.1 PORT=3012 node apps/api/dist/main.js
+POS_RELEASE_API_URL=http://127.0.0.1:3012/api pnpm test:release
+pnpm db:restore:drill
+pnpm --filter @pos-pro/desktop package:win
+POS_DESKTOP_SMOKE_APP_DIR="$PWD/apps/desktop/dist/windows-app/preview" pnpm --filter @pos-pro/desktop test:smoke
+pnpm --filter @pos-pro/desktop test:smoke
+pnpm --filter @pos-pro/android apk:debug
+pnpm --filter @pos-pro/android exec node scripts/gradle.mjs bundleRelease
+pnpm --filter @pos-pro/android exec node scripts/gradle.mjs lintDebug
+ANDROID_SERIAL=emulator-5580 pnpm --filter @pos-pro/android test:smoke
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose apps/android/android/app/build/outputs/apk/debug/app-debug.apk
+unzip -tq apps/android/android/app/build/outputs/bundle/release/app-release.aab
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Horizontal navigation catalog - 2026-12-08
+
+- The shared catalog records 12 top-level categories, 93 entries wired to working destinations and 119 entries pending their underlying workflows. Multiple menu entries can open one destination. HR and Employees still needs its first working workflow before it appears in the runtime menu.
+- Desktop measures the width of its available menus and moves excess categories into **More**. Nested flyouts retain keyboard focus and highlight the selected path. Appearance and Themes offers optional desktop hover. Phones use expandable header dialogs. Packaged Android also has a compact scrollable category rail.
+- The header, workspace search, quick actions, shortcuts and `/?view=` routes share permission, industry and subscription rules. Backend authorization remains on the API and in PostgreSQL. The catalog exposes the original workflows under the requested module names while preserving older workspace tab IDs.
+- This milestone adds product CSV export, warehouse low-stock and out-of-stock filters, read-only chart of accounts, daily, monthly, yearly and branch sales views, statement-specific reports, active and closing register views, and workspace help and diagnostics. Existing purchase orders, opening-stock receipts, credit sales, payable and receivable management and support forms have direct menu entries. The update action is shown when the signed Windows updater is available.
+- All 13 PostgreSQL and 17 API checks passed. A local pointer check reached three nested flyout levels through More at 860 and 1280 pixels after the screen-edge fix. Android debug build and native lint passed. The emulator verified the compact category rail, nested More dialog and active highlighting with mocked test responses. Native smoke passed after the test waited for the scanner to have a focused window before sending Back.
+- A browser probe verified that paused checkout hides the menu entry, quick action and shortcut. The same probe verified opt-in pointer hover and Escape dismissal.
+- Lint, type checking, unit tests and the production build passed. The main Chrome and Electron run passed 19 cases. The five affected cases passed on rerun after correcting flyout placement and updating the purchasing test to the new menu paths. All 24 distinct cases passed across those runs. The build still emits the two non-fatal Zod annotation warnings.
+- Pending menu workflows include sales orders, quotations and exchanges, cash drawer movements, advanced catalog and purchasing operations, banking and general ledger, HR, expanded administration and advanced reports. The catalog tracks the remaining actions individually. The Android APK still needs authenticated staging and physical-device acceptance.
+
+### Verification commands
+
+Use the isolated PostgreSQL and Auth setup in [TESTING.md](TESTING.md) and the Android environment in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e --last-failed --workers=2
+pnpm --filter @pos-pro/android apk:debug
+pnpm --filter @pos-pro/android exec node scripts/gradle.mjs lintDebug
+ANDROID_SERIAL=emulator-5580 pnpm --filter @pos-pro/android test:smoke
+git diff --check
+```
+
+## Posted journals, General Ledger and Cashbook - 2026-12-08
+
+- The horizontal **Accounts** menu opens **Journal Entries**, **General Ledger** and **Cashbook**. The General Ledger also appears under **Reports → Financial Reports**. The catalog now has 97 entries wired to working destinations and 115 pending entries.
+- Journal Entries lists posted transactions and opens each balanced entry with its account lines. General Ledger selects an account and shows opening, period debits and credits, running balances and closing balance. Cashbook uses the posted Cash account `1000` across the business. Each view can export the current page as CSV.
+- Migration `0032` adds restricted read functions for existing postings. The API and PostgreSQL require `accounting.read`. Business-local date boundaries and integer minor-unit aggregates match the financial statements. Journal and ledger pages use a timestamp and journal ID order. Reports reflect newly posted entries when rerun.
+- The migration was applied in the isolated integration database and the localhost development database. The localhost API reports healthy. No new posting or data migration is required.
+- Lint, type checking, unit tests, production build, Android debug packaging and Electron smoke passed. All 13 PostgreSQL and 18 API checks passed, including the exact opening and second-page balances and a cash sale and refund returning Cashbook to zero. The build still emits the existing two non-fatal Zod annotation warnings.
+- All 25 distinct Chrome and Electron checks passed across the full suite and a focused rerun. The ledger scenario passed after updating its test locator to select the account by accessible combobox name.
+- Manual journals, cash drawer movements, bank accounts and reconciliation, and dedicated cash-flow reporting remain pending.
+
+### Verification commands
+
+Use the isolated database and Auth setup in [TESTING.md](TESTING.md) and the Android environment in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build --force
+pnpm db:provision
+pnpm db:migrate
+pnpm db:seed
+POS_DATABASE_INTEGRATION=1 pnpm --filter @pos-pro/database test:integration
+pnpm --filter @pos-pro/api test:integration
+POS_E2E_DESKTOP=1 CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e
+CI=1 PLAYWRIGHT_CHANNEL=chrome POS_E2E_WEB_PORT=5181 POS_E2E_API_PORT=3011 pnpm test:e2e --last-failed
+pnpm --filter @pos-pro/desktop test:smoke
+pnpm --filter @pos-pro/android apk:debug
+curl -fsS http://127.0.0.1:3000/api/health
+git diff --check
+```
+
+## Cash drawer transfers and closing - 2026-12-09
+
+- **Sales → Cash Register → Cash In / Cash Out** records cash moved between the reserve and the operator's open drawer. Each movement has a reason and a history entry. A correction posts an equal, opposite movement linked to the original. The navigation catalog has 99 working entries and 113 pending entries.
+- The Daily Closing Report includes gross Cash In and Cash Out, expected cash, the count and variance. Each movement posts a balanced journal between Cash `1000` and Cash Drawer Transfer Clearing `1005`. PostgreSQL serializes posting with shift closing and rejects withdrawals above expected cash. Retrying with the original command ID returns the previously posted movement.
+- Migration `0033` is current on the isolated integration and localhost development databases. The development API health and route checks passed. All 13 PostgreSQL and 19 API checks passed, including parallel withdrawals, a transfer racing with closing, tenant isolation, and exact journal reconciliation.
+- All 26 Chrome and Electron end-to-end checks passed. The drawer test passed after scoping its form locators to the active workspace tab. It recorded two identical Cash In movements, reversed a Cash Out, and verified zero closing variance and the retained movement history.
+- Lint, type checking, unit tests and a clean production build passed. The build still emits the two non-fatal Zod annotation warnings.
+- The bundled Electron smoke test passed. Android debug packaging, native lint and APK signature verification passed with placeholder HTTPS endpoints. The PostgreSQL 17.9 drill restored the isolated application and Auth snapshots and reconciled 2,053 receipts across 419 businesses.
+- Reserve reconciliation, manual journals, bank reconciliation and a dedicated cash-flow statement remain open. Android authenticated staging and physical-device verification remain part of release acceptance.
+
+## Branch cash reserve reconciliation - 2026-12-09
+
+- **Accounts → Controls → Cash Reserve Reconciliation** records one physical reserve per branch. The first count sets opening cash. The report shows amounts received from and issued to drawers, expected cash, physical count, variance and the movement history for each period. The last physical count becomes the next opening cash. The catalog has 100 working entries and 113 pending entries.
+- Migration `0034` links new drawer movements to the latest reserve count. PostgreSQL serializes transfers and counts by branch and rejects a count reviewed before a later transfer or count. Users with accounting read access can view the report. Recording requires accounting write access and a reason for differences. Counts preserve audit history and leave the general ledger to the existing transfer and reversal postings.
+- All 14 PostgreSQL, 20 API and 27 Chrome and Electron end-to-end checks passed. Coverage includes same-branch concurrent posting, cross-branch isolation, stale revisions even after offsetting transfers, exact balances, idempotent retries, and viewing the movements behind a saved variance. Migration `0034` is current on the isolated integration and localhost development databases, and the development API health and route checks passed.
+- Lint, type checking, unit tests, the production build and packaged Electron smoke passed. The build still emits the two non-fatal Zod annotation warnings.
+- The PostgreSQL 17.9 restore drill restored the isolated application and Auth snapshots and reconciled 2,089 receipts across 443 businesses. Android debug packaging, native lint and APK signature verification passed with placeholder HTTPS endpoints. Staging and physical Android verification remain release checks.
+- The reserve covers drawer movements after the opening count. Manual journals, bank reconciliation and a separate cash-flow statement remain open.
+
+## Manual journals and reversals - 2026-12-09
+
+- **Accounts → Journal Entries → New manual journal** posts balanced debit and credit lines using an open business-local posting date. Accounting readers can open posted entries. Accounting writers can post a manual journal and record one linked reversal with a reason. The journal detail links the original to its opposite entry and shows when the record was made.
+- Migration `0035` adds manual posting and recording details, business-scoped command IDs and reversal links. Operational control accounts continue to use their own posting workflows. Other Income `4200` and Operating Expenses `5200` are available for manual entries. Existing register and cash reserve balances still come from their drawer workflows.
+- Migration `0035` is current on the isolated integration and localhost development databases. The development API health and route checks passed. All 15 PostgreSQL and 21 API checks passed, including restricted accounts, exact account totals, blocked closed dates and direct writes, idempotent replay and competing reversals.
+- The full run passed 27 Chrome and Electron checks. The manual journal test passed on a focused rerun after switching its account selectors to their accessible combobox names, for 28 distinct checks passed. Android debug packaging, native lint and APK signature verification passed with placeholder HTTPS endpoints. The isolated PostgreSQL restore drill reconciled 2,127 receipts across 469 businesses.
+- Lint, type checking, unit tests, the production build and packaged Electron smoke passed. The build still emits the existing two non-fatal Zod annotation warnings.
+- **Remaining work.** The top menu has 100 working entries and 113 pending. The roadmap has five completed phases and six open phases. Bank reconciliation and a separate cash-flow statement remain open in the accounting extension.
+
+## Android and local release acceptance - 2026-12-09
+
+- **Phase 6 Windows.** The x64 preview installer was rebuilt. The standard Electron app and staged preview both passed SQLite restart and print-bridge smoke on macOS. Relevant pull requests now have a Windows runner job that installs the preview and runs its smoke test with placeholder endpoints. A Windows runner result, a signed upgrade and physical hardware acceptance remain open.
+- **Phase 7 Android.** Configured builds handle HTTPS App Links for signup confirmation and password recovery. The acceptance fixture checked a same-device PKCE verifier, rejection of unrelated hosts and a cold-start callback. The emulator also verified camera activity, encrypted sessions, SQLite restart and invalid printer input. A clean emulator restart cleared the System UI hang that blocked the first camera checks.
+- Sale and return receipts can be sent to paired Bluetooth Classic ESC/POS printers with 58 or 80 mm paper. Debug APK signature and unsigned AAB archive checks passed. Signed installation, verified association with the hosted callback domain, real email delivery and physical printer output still require target devices and staging.
+- **Phase 11 local release.** All 15 PostgreSQL and 21 API checks passed. The main browser run passed 28 checks and found a delay retaining a manager's offline-sale resolution on the same device. The workspace now saves the accepted decision to checkout storage before acknowledging it. All four affected tests passed on rerun, for 29 distinct Chrome and Electron checks across the runs.
+- The local production-mode smoke passed 160 authenticated reads across eight workers at p95 of 1,463.7 ms. The dependency audit reported no known vulnerabilities. The PostgreSQL 17.9 drill restored both application and Auth snapshots and reconciled 2,144 receipts across 485 businesses.
+- Lint, type checking, unit tests and the production build passed. The build emits the existing non-fatal Zod annotations. The Windows workflow YAML parsed locally.
+- **Remaining work.** The navigation catalog has 100 working entries and 113 pending entries. Five roadmap phases are complete and six remain open. The local runs supply release evidence for Windows, Android and the application. The release gate still requires its staging services, signing identities, provider configuration and physical acceptance.
+
+## Bank reconciliation - 2026-12-09
+
+- **Accounts → Bank Reconciliation** matches posted entries in account `1020` (Bank Transfers) to statement balances entered by the operator. The first statement sets opening balance and the start of coverage. Subsequent statements carry forward the ending balance and can match earlier uncleared entries. The latest statement can be reopened with a reason, and its original matches remain visible in history.
+- Migration `0036` records statements, exact signed movements and reopening events in PostgreSQL. Accounting writers can save or reopen statements, and accounting readers can review history. Commands retry safely, concurrent writers use a business-scoped revision, and reconciliation leaves journal entries as posted. The migration is current on the isolated and localhost databases. The signed-in localhost API returned statement history.
+- All 16 PostgreSQL, 22 authenticated API and 30 Chrome and Electron end-to-end checks passed. The API suite used a database-created fixture after its initial run hit the onboarding endpoint's existing rate limit. Chrome confirmed that a difference blocks saving, reopening retains the evidence and the original posting becomes available to match again. Lint, type checking, unit tests and the production build passed. The build emits the existing non-fatal Zod annotation warnings.
+- **Remaining work.** The navigation catalog has 101 working entries and 112 pending. Five roadmap phases are complete and six remain open. The workflow covers one ledger account and up to 2,000 matched journal entries per statement. Multiple bank accounts, merchant-provider settlement and a separate cash-flow statement remain open.
+
+## Payment method reports - 2026-12-09
+
+- **Reports → Sales Reports → Payment Method Reports** shows sale amounts, return amounts and net totals by tender. Filter by business-local dates and branch, or select all branches, and export the same results to CSV.
+- The report uses exact posted amounts from sales and returns, including split tenders, partial refunds and older full-return records. On-account activity covers credit sales and return credits. Customer collections use the Receivables workflow. The API uses the existing tenant and sales permissions. The signed-in localhost report returned HTTP 200. No database migration was needed.
+- All 16 PostgreSQL, 22 API and 30 Chrome and Electron checks passed. Chrome opened the report after split checkout, switched to all branches and verified the CSV. Lint, type checking, unit tests and the production build passed. The build still emits the existing non-fatal Zod annotation warnings.
+- **Remaining work.** The navigation catalog has 102 working entries and 111 pending. Five roadmap phases are complete and six remain open. Phase 10 still needs live receipt delivery verification and merchant-provider integration.
+
+## Phase 9 implementation scope - 2026-12-09
+
+- The user-supplied [Phase 9 specification](docs/PHASE_9_REQUIREMENTS.md) defines the current scope and acceptance criteria. The [Phase 9 checklist](docs/PHASE_9_CHECKLIST.md) records working features and the remaining work by module.
+- **Sales → Transactions → Recipes** configures ingredient quantities per whole menu item. Connected checkout uses existing prepared stock and makes up a shortfall from eligible ingredients. Preparation transfers exact carrying value through the existing inventory. A return restores the prepared item, and the original ingredient movements remain auditable. Standalone production, nested recipes and offline recipe sales remain open.
+- **Administration → Industry Modules** changes the primary industry and enables compatible modules together. The registry includes 22 onboarding presets. The workspace reads active modules from PostgreSQL. Existing restaurant, apparel and electronics workflows use the same setting. Open orders, kitchen tickets, recipes and warranty dependencies restrict disabling their modules.
+- Forward migrations `0037` through `0039` are current on the isolated and localhost databases. Migration `0039` preserves the existing permission error for writes in a disabled industry. Local health and signed-in industry configuration checks passed.
+- The dedicated local demo seed creates a separate **Kettle Cafe Demo** business with a two-ingredient recipe, opening ingredient stock, a restaurant table and a queued kitchen ticket. Running the seed twice preserved one demo business.
+- All 17 PostgreSQL, 22 authenticated API and 30 Chrome and Electron checks passed. Browser coverage includes enabling Restaurant in a supermarket, posting a recipe sale and viewing ingredient consumption. Lint, type checking, unit tests and the production build passed. Unit tests include recipe quantity and industry configuration validation. The initial browser locator failures were corrected before the final run. The existing Zod build warnings remain.
+- **Remaining work.** The navigation catalog has 104 working entries and 110 pending. Five roadmap phases are complete and six remain open. Phase 9 still requires the remaining recipe production and costing work and the industry capabilities tracked in its checklist.
+
+## Phase 9 standalone production - 2026-12-09
+
+- **Inventory → Stock Operations → Production Orders** schedules a recipe at its current version for a warehouse. Operators can cancel unposted plans or post the actual whole-unit yield and view both sides of the stock movement. Cost readers see the exact production value.
+- Migration `0040` shares ingredient allocation and costing between standalone production and checkout. Planning leaves stock available. Posting consumes the planned ingredients, transfers their carrying value into the actual output and updates the plan atomically. Sales use the prepared stock before consuming more ingredients. The migration is current on the isolated and local POS databases. The signed-in Cafe recipe picker and production list returned HTTP 200.
+- All 18 PostgreSQL, 22 API and 30 Chrome and Electron checks passed. The production browser flow posts a yield below plan, shows the ingredient movement and sells the resulting item without a second deduction. Lint, type checking, unit tests and the production build passed. The existing non-fatal Zod build warnings remain.
+- **Remaining work.** The catalog contains 105 working entries and 110 pending. Five phases are complete and six remain open. Phase 9 still needs nested recipes and semi-finished stock workflows, wastage, production corrections, wider planning and production reports, and the remaining industry features in its checklist.
 
 ## Remaining release work
 
-Complete the additional payment types, tax and discount rules, purchases, returns, inventory transfers, financial reporting, device authorization and full offline access, advanced administration, licensing, native installers, commercial hosting, backups, and physical hardware verification. The README documents the runnable milestone. See [ROADMAP.md](ROADMAP.md) for release gates.
+| Phase | Remaining work and dependencies |
+| --- | --- |
+| 6. Windows | Install the preview on Windows and confirm printing and scanning. A signed upgrade requires a signing identity, an HTTPS release feed and two signed releases. |
+| 7. Android | Associate the staging App Link domain with the signed app, verify live signup and recovery email, and test Bluetooth receipt output. Sign the release with the distribution identity and verify checkout, restart and peripherals on target Android hardware. |
+| 8. Commercial SaaS | Implement wider entitlements and marketing workflows. Billing integration depends on provider selection, an agreed plan and price map, and sandbox credentials. |
+| 9. Industry modules | Finish the industry, restaurant, retail, pharmacy, wholesale, services, fashion, electronics and HR workflows listed in the [Phase 9 checklist](docs/PHASE_9_CHECKLIST.md). |
+| 10. Integrations | Verify receipt delivery with a configured sender domain and test inbox. Merchant authorization, settlement and reconciliation depend on provider selection and sandbox access. |
+| 11. Release | Verify staging load, independent security review, physical devices, encrypted hosted backups and point-in-time restore. The acceptance run requires a production-equivalent deployment and access to the target devices. |
+
+### Phase 10 closure check - 2026-12-09
+
+All 22 authenticated API checks passed against the isolated local stack. The reporting checks covered branch scope and exact tender totals. The receipt email check covered explicit confirmation and retry against the loopback provider fixture. The configured workspace uses localhost endpoints. No verified receipt sender or merchant sandbox is configured. Phase 10 remains open for live inbox delivery and implementation and sandbox verification of merchant authorization, settlement and reconciliation.
+
+See [ROADMAP.md](ROADMAP.md) for phase gates.
+
+## GitHub publication checks - 2026-12-10
+
+- On Node.js 22.23.0 and pnpm 10.34.9, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` passed. The build emitted the existing Rollup warnings for two Zod comments.
+- The local development database is current through migration `0040`. The PostgreSQL and API integration suites and browser tests for this snapshot are pending the isolated setup in the GitHub Actions workflow.

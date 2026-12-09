@@ -1,6 +1,6 @@
 # POS Pro design system
 
-The business workspace uses a navy application header, horizontal module menus, quick actions, and a separate strip of internal tabs. Every module uses the available work area. On phones, the module bar keeps a More menu in view and workspace tabs scroll horizontally.
+The business workspace uses a navy application header, horizontal module menus, quick actions, and a separate strip of internal tabs. Every module uses the available work area. The header measures the available width and moves excess categories into More. On phones, More stays beside a scrollable category rail and opens an expandable header dialog. Workspace tabs scroll horizontally.
 
 ## Tokens
 
@@ -24,6 +24,7 @@ Tokens live in the web stylesheet. Dark mode adjusts surfaces, text, borders, an
 
 - The product mark, application name, and theme colors have configuration entry points.
 - Menu and dialog primitives provide keyboard focus, Escape dismissal, and screen-edge placement.
+- Desktop menus open by click. Appearance and Themes offers optional pointer hover. Active styling follows the selected path, including nested entries inside More.
 - Primary actions are filled. Secondary actions and table operations use quiet outlines or labeled icon buttons. Destructive actions require confirmation.
 - Page content has distinct loading, empty, and error states. Chart values are also reachable in a table.
 - Click and touch targets get visible focus. Text labels accompany unfamiliar icons. Menus keep actionable entries within reach on narrow displays.

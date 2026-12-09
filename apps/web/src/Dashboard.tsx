@@ -29,7 +29,7 @@ export default function Dashboard({ token, scope, canProducts, canSales, openPro
   const today = new Intl.DateTimeFormat('en', { timeZone: business.timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date())
 
   const cards = metrics ? [
-    { label: 'Sales revenue', value: money(metrics.revenue, business.currency), icon: CircleDollarSign, tint: 'indigo', caption: `Last ${days} days` },
+    { label: 'Net sales revenue', value: money(metrics.revenue, business.currency), icon: CircleDollarSign, tint: 'indigo', caption: 'After returns and excluding tax' },
     { label: 'Transactions', value: quantity(metrics.salesCount), icon: ReceiptText, tint: 'blue', caption: `Last ${days} days` },
     { label: 'Average sale', value: money(metrics.averageSale, business.currency), icon: TrendingUp, tint: 'teal', caption: `Last ${days} days` },
     { label: 'Active products', value: quantity(metrics.productsCount), icon: Package, tint: 'purple', caption: 'Business catalog' },

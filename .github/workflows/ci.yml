@@ -40,6 +40,7 @@ jobs:
             printf 'SUPABASE_DEMO_ADMIN_KEY=%s\n' "${SECRET_KEY:-$SERVICE_ROLE_KEY}"
             printf 'DEMO_SEED_ENABLED=true\n'
           } >> .env
+          node --input-type=module -e 'import {generateKeyPairSync} from "node:crypto"; import {appendFileSync} from "node:fs"; appendFileSync(".env","POS_OFFLINE_SIGNING_KEY="+generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"der",type:"pkcs8"}).toString("base64")+"\n")'
       - run: pnpm db:provision
       - run: pnpm db:migrate
       - run: pnpm db:seed

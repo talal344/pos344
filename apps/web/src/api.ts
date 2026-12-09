@@ -1,14 +1,21 @@
 import { createClient } from '@supabase/supabase-js'
+import type { OfflineProof } from '@pos-pro/sync-engine'
+import { androidAuthPath, androidAuthStorage, isAndroidApp } from './android'
 
 export const brandName = __BRAND_NAME__
 export const version = __APP_VERSION__
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY
+const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]'])
+export const localUsernameLogin = import.meta.env.DEV && Boolean(supabaseUrl &&
+  loopbackHosts.has(window.location.hostname) && loopbackHosts.has(new URL(supabaseUrl).hostname))
 export const auth = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey, {
-  auth: { flowType: 'pkce' },
+  auth: { flowType: 'pkce', detectSessionInUrl: !isAndroidApp && window.location.pathname !== androidAuthPath,
+    ...(isAndroidApp ? { storage: androidAuthStorage } : {}) },
 }) : null
 const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace(/\/$/, '')
+export const apiScope = new URL(apiUrl, window.location.href).href.replace(/\/$/, '')
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string) {
@@ -58,15 +65,18 @@ export type Business = {
   id: string
   name: string
   category: string
+  modules?: string[]
   country: string
   currency: string
   timeZone: string
+  taxRateBps: number
+  checkoutAccess?: { state: 'active' | 'paused' | 'expired'; offline: boolean }
   role: string
   permissions: string[]
   branches: Branch[]
 }
 
-export type Profile = { id: string; email: string; fullName: string | null; businesses: Business[] }
+export type Profile = { id: string; email: string; fullName: string | null; businesses: Business[]; platformAdministrator?: boolean }
 export type WorkspaceScope = { business: Business; branch: Branch; warehouse: Warehouse }
 
 export type Product = {
@@ -81,7 +91,10 @@ export type Product = {
   price: string
   cost: string | null
   stock: string | null
+  sellableStock?: string
+  recipe?: boolean
   reorderLevel: string
+  warrantyDays?: number
   status: 'active' | 'archived'
   version: number
   createdAt: string
@@ -112,22 +125,45 @@ export type Sale = {
   currency?: string
   customerId?: string | null
   customerName?: string | null
+  returnId?: string | null
   status: string
   createdAt: string
 }
 
+export const paymentLabels = { cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', on_account: 'On account' } as const
+export type PaymentMethod = keyof typeof paymentLabels
+export type SalePayment =
+  | { method: 'cash' | 'on_account'; amount: string; reference?: never }
+  | { method: 'card' | 'bank_transfer'; amount: string; reference: string }
+
 export type SaleDetail = Sale & {
+  subtotal: string
+  discount: string
+  tax: string
+  taxRateBps: number
   items: Array<{ productId: string; name: string; sku: string; quantity: string; unitPrice: string; total: string }>
-  payment: { method: 'cash'; amount: string }
+  payments: SalePayment[]
+  payment?: SalePayment
+  tracking?: Array<{ productId: string; kind: 'batch' | 'serial'; code: string; quantity: string; batch: string | null }>
 }
+
+export type SalePaymentInput =
+  | { payment: SalePayment; payments?: never }
+  | { payments: SalePayment[]; payment?: never }
 
 export type SaleWrite = {
   clientId: string
   branchId: string
   warehouseId: string
   customerId?: string
+  discount?: string
+  taxRateBps?: number
+  offline?: OfflineProof
   items: Array<{ productId: string; quantity: string; unitPrice: string }>
-  payment: { method: 'cash'; amount: string }
+} & SalePaymentInput
+
+export function salePayments(sale: { payments?: SalePayment[]; payment?: SalePayment }): SalePayment[] {
+  return sale.payments ?? (sale.payment ? [sale.payment] : [])
 }
 
 export type DashboardData = {
@@ -135,6 +171,17 @@ export type DashboardData = {
   dailySales: Array<{ date: string; revenue: string; salesCount: number }>
   recentSales: Sale[]
   lowStock: Array<{ id: string; name: string; sku: string; stock: string; reorderLevel: string }>
+}
+
+export type SalesForecastData = {
+  status: 'estimate' | 'insufficient_history'
+  horizon: number
+  hasFullWindow: boolean
+  minimumSalesDays: number
+  salesDays: number
+  history: DashboardData['dailySales']
+  estimates: Array<{ date: string; revenue: string }>
+  estimatedTotal: string | null
 }
 
 export function money(value: string | number, currency: string) {
@@ -156,6 +203,11 @@ export function quantity(value: string | number) {
 
 export function businessDate(value: string, timeZone: string) {
   return new Intl.DateTimeFormat('en', { timeZone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+}
+
+export function localDay(timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts()
+  return ['year', 'month', 'day'].map((part) => parts.find(({ type }) => type === part)?.value).join('-')
 }
 
 export function calendarDay(value: string, options: Intl.DateTimeFormatOptions) {

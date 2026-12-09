@@ -1,11 +1,37 @@
 import { z } from 'zod';
 
 export const id = z.uuid();
-const label = z.string().trim().min(1).max(120);
+export const label = z.string().trim().min(1).max(120);
 const optionalBarcode = z.string().trim().min(1).max(80).nullable().optional();
-const amount = z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, 'Enter an amount with up to two decimal places.');
-const quantity = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Enter a quantity with up to three decimal places.');
-const positiveQuantity = quantity.refine((value) => Number(value) > 0, 'Quantity must be greater than zero.');
+export const amount = z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, 'Enter an amount with up to two decimal places.');
+export const quantity = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Enter a quantity with up to three decimal places.');
+export const positiveQuantity = quantity.refine((value) => Number(value) > 0, 'Quantity must be greater than zero.');
+export const recipeUpdate = z.strictObject({
+  version: z.number().int().min(0).max(2_147_483_646),
+  ingredients: z.array(z.strictObject({ productId: id.transform((value) => value.toLowerCase()), quantity: positiveQuantity })).max(50),
+}).refine(({ ingredients }) => new Set(ingredients.map(({ productId }) => productId)).size === ingredients.length,
+  'Choose each ingredient once.');
+
+const industryCode = z.string().regex(/^[a-z-]{1,24}$/);
+export const industryConfiguration = z.strictObject({
+  preset: industryCode,
+  modules: z.array(industryCode).max(8).refine((values) => new Set(values).size === values.length),
+  version: z.number().int().min(0).max(2_147_483_646),
+});
+
+const wholeUnits = z.string().regex(/^[1-9]\d{0,8}$/, 'Enter a positive whole quantity.');
+export const planProduction = z.strictObject({
+  clientId: id,
+  warehouseId: id,
+  productId: id,
+  recipeVersion: z.number().int().min(1).max(2_147_483_647),
+  quantity: wholeUnits,
+  scheduledDate: z.iso.date().refine((value) => value >= '0001-01-01'),
+});
+export const completeProduction = z.strictObject({ quantity: wholeUnits });
+export const reverseProductionWastage = z.strictObject({ clientId: id, reason: z.string().trim().min(1).max(500) });
+export const recordProductionWastage = reverseProductionWastage.extend({ quantity: wholeUnits });
+
 const countryCode = z.string().regex(/^[A-Z]{2}$/);
 const currencyCode = z.string().regex(/^[A-Z]{3}$/).refine((value) => {
   // POS Pro stores PKR to two places even when the runtime formats it as whole rupees.
@@ -21,8 +47,8 @@ const timeZone = z.string().min(1).max(75).refine((value) => {
     return false;
   }
 }, 'Enter a valid IANA time zone.');
-const page = z.coerce.number().int().min(1).max(100_000).default(1);
-const limit = z.coerce.number().int().min(1).max(100).default(20);
+export const page = z.coerce.number().int().min(1).max(100_000).default(1);
+export const limit = z.coerce.number().int().min(1).max(100).default(20);
 
 export const onboarding = z.strictObject({
   name: label,
@@ -56,6 +82,7 @@ export const productCreate = z.strictObject({
   price: amount,
   cost: amount.default('0'),
   reorderLevel: quantity.default('0'),
+  warrantyDays: z.number().int().min(0).max(3650).optional(),
 });
 
 export const productUpdate = z.strictObject({
@@ -65,6 +92,8 @@ export const productUpdate = z.strictObject({
   version: z.number().int().positive().max(2147483646),
 }).refine((input) => Object.keys(input).some((key) => key !== 'version'), 'Enter at least one product change.');
 
+export const productExportQuery = z.strictObject({ status: z.enum(['active', 'archived', 'all']).default('active') });
+
 export const productQuery = z.strictObject({
   page,
   limit,
@@ -72,7 +101,9 @@ export const productQuery = z.strictObject({
   warehouseId: id.optional(),
   categoryId: id.optional(),
   status: z.enum(['active', 'archived', 'all']).default('active'),
-});
+  stock: z.enum(['low', 'empty']).optional(),
+  forCheckout: z.literal('true').optional(),
+}).refine((query) => !(query.stock || query.forCheckout) || !!query.warehouseId, 'Select a warehouse for stock filters.');
 
 export const archiveQuery = z.strictObject({ version: z.coerce.number().int().positive().max(2147483646) });
 
@@ -99,19 +130,60 @@ export const dashboardQuery = z.strictObject({
   days: z.enum(['7', '30', '90']).default('7').transform(Number),
 });
 
+export const salesForecastQuery = z.strictObject({
+  branchId: id,
+  days: z.enum(['7', '14']).default('7').transform(Number),
+});
+
 export const salesQuery = z.strictObject({ page, limit, branchId: id.optional(), customerId: id.optional() });
 
-export const saleCreate = z.strictObject({
+const taxRateBps = z.number().int().min(0).max(10_000);
+export const checkoutTaxUpdate = z.strictObject({ taxRateBps, expectedTaxRateBps: taxRateBps });
+const saleAmount = z.string().regex(/^\d{1,17}(\.\d{1,2})?$/, 'Enter an amount with up to two decimal places.');
+const paymentReference = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/, 'Enter a valid payment reference.');
+const positivePayment = saleAmount.refine((value) => /[1-9]/.test(value), 'Payment must be greater than zero.');
+export const salePayment = z.discriminatedUnion('method', [
+  z.strictObject({ method: z.literal('cash'), amount: positivePayment }),
+  z.strictObject({ method: z.literal('on_account'), amount: positivePayment }),
+  z.strictObject({ method: z.literal('card'), amount: positivePayment, reference: paymentReference }),
+  z.strictObject({ method: z.literal('bank_transfer'), amount: positivePayment, reference: paymentReference }),
+]);
+
+const saleFields = z.strictObject({
   clientId: id,
   branchId: id,
   warehouseId: id,
   customerId: id.optional(),
+  discount: saleAmount.optional(),
+  taxRateBps: taxRateBps.optional(),
+  restaurantOrder: z.strictObject({ id, version: z.number().int().positive().max(2_147_483_647) }).optional(),
+  offline: z.strictObject({
+    leaseId: id,
+    signedAt: z.iso.datetime(),
+    signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/),
+  }).optional(),
   items: z.array(z.strictObject({
     productId: id,
     quantity: positiveQuantity,
     unitPrice: amount,
   })).min(1).max(100),
-  payment: z.strictObject({ method: z.literal('cash'), amount }),
-}).refine(({ items }) => new Set(items.map((item) => item.productId.toLowerCase())).size === items.length, 'Combine duplicate product lines.');
+});
+
+export const saleCreate = z.union([
+  saleFields.extend({ payment: salePayment }),
+  saleFields.extend({ payments: z.array(salePayment).min(1).max(10) }),
+]).refine(({ items }) => new Set(items.map((item) => item.productId.toLowerCase())).size === items.length, 'Combine duplicate product lines.')
+  .refine((sale) => {
+    if (!('payments' in sale)) return true;
+    const keys = sale.payments.map((payment) => 'reference' in payment ? `${payment.method}:${payment.reference}` : payment.method);
+    return new Set(keys).size === keys.length;
+  }, 'Combine cash amounts into one payment and use a distinct reference for each payment of the same method.')
+  .refine((sale) => {
+    const payments = 'payments' in sale ? sale.payments : [sale.payment];
+    return !payments.some(({ method }) => method === 'on_account') || (!!sale.customerId && payments.length === 1);
+  }, 'Charge the entire sale to a selected customer account.')
+  .refine((sale) => !sale.offline || !sale.restaurantOrder, 'Table orders require connected checkout.')
+  .refine((sale) => !sale.offline || (!sale.customerId && 'payment' in sale && sale.payment.method === 'cash'),
+    'Offline device checkout accepts a single walk-in cash payment.');
 
 export const stockReceipt = z.strictObject({ clientId: id, warehouseId: id, productId: id, quantity: positiveQuantity });

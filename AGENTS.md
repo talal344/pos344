@@ -6,3 +6,4 @@
 - Add forward, reviewed PostgreSQL migrations. Keep credentials out of source and browser builds. Use a non-owner database login at runtime.
 - Keep money and quantity calculations exact. Financial changes require atomic postings, and corrections use recorded reversals.
 - Run the milestone checks in [TESTING.md](TESTING.md) and record outcomes and limitations in [PROGRESS.md](PROGRESS.md).
+- For Phase 9, use the [authoritative requirements](docs/PHASE_9_REQUIREMENTS.md) and maintain the [implementation checklist](docs/PHASE_9_CHECKLIST.md) as features are verified.

@@ -6,7 +6,7 @@ import { Database } from '@pos-pro/database';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from './auth.js';
 import type { Identity } from './auth.js';
-import { archiveQuery, catalogEntry, catalogEntryUpdate, catalogKind, catalogUnit, catalogUnitUpdate, customerQuery, customerUpdate, customerWrite, dashboardQuery, id, onboarding, productCreate, productQuery, productUpdate, saleCreate, salesQuery, stockReceipt } from './contracts.js';
+import { archiveQuery, catalogEntry, catalogEntryUpdate, catalogKind, catalogUnit, catalogUnitUpdate, checkoutTaxUpdate, customerQuery, customerUpdate, customerWrite, dashboardQuery, id, onboarding, productCreate, productExportQuery, productQuery, productUpdate, saleCreate, salesForecastQuery, salesQuery, stockReceipt } from './contracts.js';
 import { CustomerService } from './customers.js';
 import { DashboardService } from './dashboard.js';
 import { ApiError, parse } from './errors.js';
@@ -15,7 +15,7 @@ import { SalesService } from './sales.js';
 import { InventoryService } from './stock.js';
 import { WorkspaceService } from './workspace.js';
 
-function describeBody(schema: z.ZodType) {
+export function describeBody(schema: z.ZodType) {
   const jsonSchema = z.toJSONSchema(schema, { target: 'openapi-3.0', io: 'input' });
   delete jsonSchema.$schema;
   return ApiBody({ schema: jsonSchema as SchemaObject });
@@ -58,6 +58,14 @@ export class WorkspaceController {
   async register(@CurrentIdentity() identity: Identity, @Body() body: unknown) {
     return { data: await this.workspace.register(identity, parse(onboarding, body)) };
   }
+
+  @Put('businesses/:businessId/checkout-tax')
+  @ApiParam({ name: 'businessId', type: String, format: 'uuid' })
+  @ApiOperation({ summary: 'Set the tax-exclusive rate for future sales' })
+  @describeBody(checkoutTaxUpdate)
+  async updateCheckoutTax(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Body() body: unknown) {
+    return { data: await this.workspace.updateCheckoutTax(identity, parse(id, businessId), parse(checkoutTaxUpdate, body)) };
+  }
 }
 
 @ApiTags('Dashboard')
@@ -74,6 +82,14 @@ export class DashboardController {
   @ApiQuery({ name: 'days', enum: ['7', '30', '90'], required: false })
   async get(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Query() query: unknown) {
     return { data: await this.dashboard.get(identity, parse(id, businessId), parse(dashboardQuery, query)) };
+  }
+
+  @Get('sales-forecast')
+  @ApiOperation({ summary: 'Estimate branch sales revenue from completed weekdays' })
+  @ApiQuery({ name: 'branchId', required: true })
+  @ApiQuery({ name: 'days', enum: ['7', '14'], required: false })
+  async forecast(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Query() query: unknown) {
+    return { data: await this.dashboard.forecast(identity, parse(id, businessId), parse(salesForecastQuery, query)) };
   }
 }
 
@@ -131,6 +147,13 @@ export class ProductController {
   @describeBody(productCreate)
   async create(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Body() body: unknown) {
     return { data: await this.products.create(identity, parse(id, businessId), parse(productCreate, body)) };
+  }
+
+  @Get('products/export')
+  @ApiOperation({ summary: 'Export up to 10,000 scoped products' })
+  async exportProducts(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Query() query: unknown) {
+    const { status } = parse(productExportQuery, query);
+    return { data: await this.products.exportProducts(identity, parse(id, businessId), status) };
   }
 
   @Get('products/:productId')
@@ -250,7 +273,7 @@ export class SalesController {
   }
 
   @Post()
-  @ApiOperation({ summary: 'Post an idempotent cash sale and balanced journal' })
+  @ApiOperation({ summary: 'Post an idempotent sale and balanced journal' })
   @describeBody(saleCreate)
   async create(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Body() body: unknown) {
     return { data: await this.sales.create(identity, parse(id, businessId), parse(saleCreate, body)) };

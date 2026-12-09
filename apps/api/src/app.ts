@@ -14,7 +14,30 @@ import { ApiExceptionFilter } from './errors.js';
 import { ProductService } from './products.js';
 import { SalesService } from './sales.js';
 import { InventoryService } from './stock.js';
+import { PurchasingController, StockOperationsController } from './inventory-controllers.js';
+import { PurchasingService } from './purchasing.js';
+import { InventoryOperations } from './inventory-operations.js';
+import { SaleReturnController, SaleReturnService } from './sale-returns.js';
 import { WorkspaceService } from './workspace.js';
+import { AccountingController, AccountingService } from './accounting.js';
+import { BankReconciliationController } from './bank-reconciliation.js';
+import { PayablesController, PayablesService } from './payables.js';
+import { CashRegisterController, CashRegisterService } from './cash-register.js';
+import { CashReserveController, CashReserveService } from './cash-reserve.js';
+import { ReceivablesController, ReceivablesService } from './receivables.js';
+import { OfflineSyncController, OfflineSyncService } from './offline-sync.js';
+import { PlatformController } from './platform.js';
+import { ApparelController } from './apparel.js';
+import { ElectronicsController } from './electronics.js';
+import { IndustrySettingsController } from './industry-settings.js';
+import { RestaurantProductionController } from './restaurant-production.js';
+import { RestaurantRecipesController } from './restaurant-recipes.js';
+import { RestaurantController } from './restaurant.js';
+import { KitchenController } from './kitchen.js';
+import { WarrantyClaimsController } from './warranty-claims.js';
+import { ReportsController } from './reports.js';
+import { ReceiptEmailController } from './receipt-email.js';
+import { BusinessSupportController, PlatformSupportController } from './support.js';
 
 function requireEnv(name: string, fallback?: string): string {
   const value = process.env[name] || fallback;
@@ -30,8 +53,8 @@ class DatabaseShutdown implements OnApplicationShutdown {
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 1000 }])],
-  controllers: [HealthController, WorkspaceController, DashboardController, ProductController, InventoryController, SalesController, CustomerController],
-  providers: [WorkspaceService, ProductService, DashboardService, InventoryService, SalesService, CustomerService, DatabaseShutdown, AuthGuard,
+  controllers: [BusinessSupportController, PlatformSupportController, ReceiptEmailController, ReportsController, IndustrySettingsController, RestaurantController, RestaurantRecipesController, RestaurantProductionController, KitchenController, ElectronicsController, WarrantyClaimsController, ApparelController, PlatformController, AccountingController, BankReconciliationController, PayablesController, ReceivablesController, CashRegisterController, CashReserveController, OfflineSyncController, SaleReturnController, PurchasingController, StockOperationsController, HealthController, WorkspaceController, DashboardController, ProductController, InventoryController, SalesController, CustomerController],
+  providers: [AccountingService, PayablesService, ReceivablesService, CashRegisterService, CashReserveService, OfflineSyncService, SaleReturnService, WorkspaceService, ProductService, DashboardService, InventoryService, InventoryOperations, PurchasingService, SalesService, CustomerService, DatabaseShutdown, AuthGuard,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: Database, useFactory: () => new Database(requireEnv('DATABASE_URL')) },
     { provide: AUTH_CLIENT, useFactory: () => makeAuthClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_PUBLISHABLE_KEY', process.env.SUPABASE_ANON_KEY)) },
@@ -48,7 +71,10 @@ export async function createApp() {
     next();
   });
   app.useGlobalFilters(new ApiExceptionFilter());
-  const origins = (process.env.WEB_ORIGIN || 'http://localhost:5173').split(',').map((origin) => new URL(origin.trim()).origin);
+  const origins = (process.env.WEB_ORIGIN || 'http://localhost:5173').split(',').map((origin) => {
+    const value = origin.trim();
+    return value === 'pos-pro://app' ? value : new URL(value).origin;
+  });
   app.enableCors({ origin: origins, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ['Authorization', 'Content-Type'] });
   app.enableShutdownHooks();
   if (process.env.NODE_ENV !== 'production') {

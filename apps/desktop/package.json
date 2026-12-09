@@ -1,0 +1,30 @@
+{
+  "name": "@pos-pro/desktop",
+  "productName": "POS Pro",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-web.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src scripts test",
+    "test": "node --test test/*.test.mjs",
+    "test:smoke": "node test/smoke.mjs",
+    "package:win": "node --env-file-if-exists=../../.env scripts/package-windows.mjs",
+    "start": "node scripts/start.mjs"
+  },
+  "dependencies": {
+    "@pos-pro/sync-engine": "workspace:*",
+    "@pos-pro/web": "workspace:*",
+    "electron-updater": "6.8.11",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "typescript": "~5.9.3"
+  }
+}
