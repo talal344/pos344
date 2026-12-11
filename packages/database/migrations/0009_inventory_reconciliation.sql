@@ -1,6 +1,6 @@
 SET LOCAL search_path = pg_catalog, pos, pg_temp;
 
-CREATE OR REPLACE FUNCTION apply_document_movement() RETURNS trigger LANGUAGE plpgsql
+CREATE OR REPLACE FUNCTION pos.apply_document_movement() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, pos, pg_temp AS $$
 DECLARE
     prior inventory_balances%ROWTYPE;

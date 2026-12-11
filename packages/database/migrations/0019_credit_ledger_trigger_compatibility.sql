@@ -1,7 +1,7 @@
 SET LOCAL search_path = pg_catalog, pos, pg_temp;
 
 -- The foundation trigger dispatches to the validator in its original schema.
-CREATE OR REPLACE FUNCTION pg_catalog.ensure_balanced_journal(target_business uuid, target_entry uuid) RETURNS void
+CREATE OR REPLACE FUNCTION pos.ensure_balanced_journal(target_business uuid, target_entry uuid) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pos, pg_temp AS $$
 DECLARE
     target_sale_id uuid;

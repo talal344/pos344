@@ -21,7 +21,7 @@ const migrations = (await readdir(directory)).filter((name) => /^\d{4}_.+\.sql$/
 const client = new Client({
   connectionString: connection.toString(),
   application_name: 'pos-pro-migrator',
-  connectionTimeoutMillis: 5000,
+  connectionTimeoutMillis: 60000,
   ...(ssl ? { ssl } : {}),
 });
 
