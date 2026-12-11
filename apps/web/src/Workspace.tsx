@@ -27,6 +27,13 @@ const ElectronicsWarranties = lazy(() => import('./ElectronicsWarranties'))
 const WarrantyClaims = lazy(() => import('./WarrantyClaims'))
 const RestaurantTables = lazy(() => import('./Restaurant').then((module) => ({ default: module.RestaurantTables })))
 const IndustrySettings = lazy(() => import('./IndustrySettings'))
+const BusinessProfile = lazy(() => import('./BusinessProfile'))
+const ReceiptSettings = lazy(() => import('./ReceiptSettings'))
+const PaymentMethods = lazy(() => import('./PaymentMethods'))
+const AuditLogs = lazy(() => import('./AuditLogs'))
+const BranchManagement = lazy(() => import('./BranchManagement'))
+const UserManagement = lazy(() => import('./UserManagement'))
+const RolesPermissions = lazy(() => import('./RolesPermissions'))
 const RestaurantProduction = lazy(() => import('./RestaurantProduction'))
 const RestaurantWastage = lazy(() => import('./ProductionWastage'))
 const RestaurantRecipes = lazy(() => import('./RestaurantRecipes'))
@@ -48,6 +55,10 @@ const CashTransfers = lazy(() => import('./CashTransfers'))
 const CashRegisters = lazy(() => import('./CashRegisters'))
 const CashReserve = lazy(() => import('./CashReserve'))
 const BankReconciliation = lazy(() => import('./BankReconciliation'))
+const Expenses = lazy(() => import('./Expenses'))
+const Income = lazy(() => import('./Income'))
+const PettyCash = lazy(() => import('./PettyCash'))
+const ContactLedger = lazy(() => import('./ContactLedger'))
 const Receivables = lazy(() => import('./Receivables'))
 const OfflineDevices = lazy(() => import('./OfflineDevices'))
 const Inventory = lazy(() => import('./Sales').then((module) => ({ default: module.Inventory })))
@@ -203,6 +214,13 @@ export default function Workspace(props: WorkspaceProps) {
     if (id === 'serial-warranties') return <ElectronicsWarranties token={token} scope={scope} openClaims={() => openTab('warranty-claims')} />
     if (id === 'warranty-claims') return <WarrantyClaims token={token} scope={scope} />
     if (id === 'industry-settings') return <IndustrySettings token={token} business={business} />
+    if (id === 'business-profile') return <BusinessProfile token={token} business={business} onDirty={(dirty) => flagDirty(id, dirty)} />
+    if (id === 'receipt-settings') return <ReceiptSettings token={token} business={business} onDirty={(dirty) => flagDirty(id, dirty)} />
+    if (id === 'payment-methods') return <PaymentMethods token={token} business={business} onDirty={(dirty) => flagDirty(id, dirty)} />
+    if (id === 'audit-logs') return <AuditLogs token={token} business={business} />
+    if (id === 'branch-management') return <BranchManagement token={token} business={business} />
+    if (id === 'user-management') return <UserManagement token={token} business={business} />
+    if (id === 'roles-permissions') return <RolesPermissions token={token} business={business} />
     if (id === 'restaurant-production') return <RestaurantProduction token={token} scope={scope} />
     if (id === 'production-wastage') return <RestaurantWastage token={token} scope={scope} />
     if (id === 'restaurant-recipes') return <RestaurantRecipes token={token} scope={scope} />
@@ -235,6 +253,11 @@ export default function Workspace(props: WorkspaceProps) {
       return <FinancialStatements token={token} business={business} view={id} />
     if (id === 'accounting-periods') return <AccountingPeriods token={token} business={business} />
     if (id === 'bank-reconciliation') return <BankReconciliation token={token} business={business} />
+    if (id === 'expenses') return <Expenses token={token} business={business} />
+    if (id === 'income') return <Income token={token} business={business} />
+    if (id === 'petty-cash') return <PettyCash token={token} business={business} />
+    if (id === 'customer-ledger') return <ContactLedger token={token} business={business} kind="customer" />
+    if (id === 'supplier-ledger') return <ContactLedger token={token} business={business} kind="supplier" />
     if (id === 'cash-reserve') return <CashReserve key={branch.id} token={token} scope={scope} />
     if (id === 'supplier-invoices') return <Payables token={token} business={business} />
     if (id === 'register-cash-in' || id === 'register-cash-out')

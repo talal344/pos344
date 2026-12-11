@@ -22,7 +22,7 @@ export function ErrorNotice({ error, retry }: { error: unknown; retry?: () => vo
   </div>
 }
 
-export function PrintButton({ children, receiptText }: { children: ReactNode; receiptText?: string }) {
+export function PrintButton({ children, receiptText, defaultPaper = 58 }: { children: ReactNode; receiptText?: string; defaultPaper?: 58 | 80 }) {
   const [printing, setPrinting] = useState(false)
   const [error, setError] = useState<unknown>()
   const [selectPrinter, setSelectPrinter] = useState(false)
@@ -52,14 +52,14 @@ export function PrintButton({ children, receiptText }: { children: ReactNode; re
   return <>
     {error ? <ErrorNotice error={error} /> : null}
     <button type="button" className="button button-primary" disabled={printing} onClick={() => void print()}>{children}</button>
-    {selectPrinter && receiptText && <BluetoothPrintDialog text={receiptText} close={() => setSelectPrinter(false)} />}
+    {selectPrinter && receiptText && <BluetoothPrintDialog text={receiptText} defaultPaper={defaultPaper} close={() => setSelectPrinter(false)} />}
   </>
 }
 
-function BluetoothPrintDialog({ text, close }: { text: string; close: () => void }) {
+function BluetoothPrintDialog({ text, defaultPaper, close }: { text: string; defaultPaper: 58 | 80; close: () => void }) {
   const [devices, setDevices] = useState<Array<{ name: string; address: string }>>()
   const [address, setAddress] = useState('')
-  const [paper, setPaper] = useState<58 | 80>(58)
+  const [paper, setPaper] = useState<58 | 80>(defaultPaper)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<unknown>()

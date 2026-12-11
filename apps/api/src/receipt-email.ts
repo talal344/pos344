@@ -57,13 +57,27 @@ export class ReceiptEmailController {
     if (!provider) throw new ApiError(503, 'RECEIPT_EMAIL_UNAVAILABLE', 'Receipt email is unavailable on this server.');
     const sale = await this.sales.get(user, business, saleId);
     const subject = `Receipt ${sale.number}`;
-    const body = [
-      subject, sale.createdAt.toISOString(), '',
-      ...sale.items.map(({ name, sku, quantity, total }) => `${name} (${sku}) × ${quantity} — ${sale.currency} ${total}`),
-      '', `Subtotal ${sale.currency} ${sale.subtotal}`, `Discount ${sale.currency} ${sale.discount}`,
-      `Tax ${sale.currency} ${sale.tax}`, `Total ${sale.currency} ${sale.total}`,
-    ].join('\n');
     const message = await this.workspace.inBusiness(user, business, 'sales.write', async (client) => {
+      const { rows: [profile] } = await client.query<{
+        name: string; address: string | null; phone: string | null; email: string | null;
+        taxNumber: string | null; header: string | null; footer: string | null; showContact: boolean;
+      }>(`SELECT name, address, phone, email, tax_number AS "taxNumber", receipt_header AS header,
+            receipt_footer AS footer, receipt_show_contact AS "showContact"
+          FROM businesses WHERE id = $1`, [business]);
+      const contact = profile?.showContact ? [
+        profile.address,
+        [profile.phone, profile.email].filter(Boolean).join(' · ') || null,
+        profile.taxNumber ? `Tax No: ${profile.taxNumber}` : null,
+      ].filter((line): line is string => !!line) : [];
+      const body = [
+        ...(profile ? [profile.name] : []),
+        ...(profile?.header ? [profile.header] : []), ...contact,
+        subject, sale.createdAt.toISOString(), '',
+        ...sale.items.map(({ name, sku, quantity, total }) => `${name} (${sku}) × ${quantity} — ${sale.currency} ${total}`),
+        '', `Subtotal ${sale.currency} ${sale.subtotal}`, `Discount ${sale.currency} ${sale.discount}`,
+        `Tax ${sale.currency} ${sale.tax}`, `Total ${sale.currency} ${sale.total}`,
+        ...(profile?.footer ? ['', profile.footer] : []),
+      ].join('\n');
       const { rows: [created] } = await client.query<{ id: string }>(`
         INSERT INTO receipt_emails (business_id,sale_id,recipient,sender,subject,body,created_by)
         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (business_id,sale_id,recipient) DO NOTHING RETURNING id

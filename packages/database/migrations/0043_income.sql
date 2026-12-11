@@ -1,0 +1,215 @@
+SET LOCAL search_path = pg_catalog, pos, pg_temp;
+
+-- Retail other-income categories. 4200 Other Income already exists (0035);
+-- these give shops named categories without a chart-of-accounts editor.
+INSERT INTO chart_of_accounts (business_id, code, name, type)
+SELECT b.id, a.code, a.name, 'revenue' FROM businesses b CROSS JOIN
+    (VALUES ('4210', 'Commission Income'), ('4220', 'Scrap and Waste Sales'),
+        ('4230', 'Interest Income'), ('4240', 'Rental Income')) AS a(code, name);
+
+CREATE FUNCTION pos.create_income_accounts() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pos, pg_temp AS $$
+BEGIN
+    INSERT INTO chart_of_accounts (business_id, code, name, type) VALUES
+        (NEW.id, '4210', 'Commission Income', 'revenue'),
+        (NEW.id, '4220', 'Scrap and Waste Sales', 'revenue'),
+        (NEW.id, '4230', 'Interest Income', 'revenue'),
+        (NEW.id, '4240', 'Rental Income', 'revenue');
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER business_income_accounts AFTER INSERT ON businesses
+FOR EACH ROW EXECUTE FUNCTION pos.create_income_accounts();
+
+CREATE TABLE pos.income_entries (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    business_id uuid NOT NULL REFERENCES pos.businesses(id),
+    branch_id uuid NOT NULL,
+    command_id uuid NOT NULL,
+    income_date date NOT NULL,
+    account_id uuid NOT NULL,
+    received_into text NOT NULL CHECK (received_into IN ('cash', 'bank')),
+    amount_minor bigint NOT NULL CHECK (amount_minor BETWEEN 1 AND 99999999999999),
+    payer text NOT NULL CHECK (length(btrim(payer)) BETWEEN 1 AND 120),
+    note text CHECK (note IS NULL OR length(btrim(note)) BETWEEN 1 AND 250),
+    journal_entry_id uuid,
+    reverses_income_id uuid,
+    reversal_reason text CHECK (reversal_reason IS NULL OR length(btrim(reversal_reason)) BETWEEN 1 AND 250),
+    created_by uuid NOT NULL REFERENCES pos.users(id),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (business_id, id),
+    UNIQUE (business_id, command_id),
+    CHECK (num_nonnulls(reverses_income_id, reversal_reason) IN (0, 2)),
+    CHECK (reverses_income_id IS NULL OR reverses_income_id <> id),
+    FOREIGN KEY (business_id, branch_id) REFERENCES pos.branches(business_id, id),
+    FOREIGN KEY (business_id, account_id) REFERENCES pos.chart_of_accounts(business_id, id),
+    FOREIGN KEY (business_id, journal_entry_id) REFERENCES pos.journal_entries(business_id, id),
+    FOREIGN KEY (business_id, reverses_income_id) REFERENCES pos.income_entries(business_id, id)
+);
+CREATE UNIQUE INDEX income_entries_reversal_idx ON pos.income_entries (business_id, reverses_income_id)
+    WHERE reverses_income_id IS NOT NULL;
+CREATE INDEX income_entries_history_idx ON pos.income_entries (business_id, income_date DESC, created_at DESC, id DESC);
+
+ALTER TABLE pos.income_entries ENABLE ROW LEVEL SECURITY;
+CREATE POLICY income_entries_read ON pos.income_entries FOR SELECT TO pos_runtime
+    USING (pos.has_business_permission(business_id, 'accounting.read'));
+GRANT SELECT ON pos.income_entries TO pos_runtime;
+
+ALTER TABLE journal_entries ADD COLUMN source_income_id uuid,
+    DROP CONSTRAINT journal_source,
+    ADD CONSTRAINT journal_source CHECK (num_nonnulls(source_sale_id, source_inventory_movement_id,
+        source_sale_return_id, source_payable_id, source_receivable_id, source_register_transfer_id,
+        manual_command_id, source_expense_id, source_income_id) = 1),
+    ADD UNIQUE (business_id, source_income_id),
+    ADD FOREIGN KEY (business_id, source_income_id) REFERENCES pos.income_entries(business_id, id);
+
+-- Sales revenue and inventory gains post from checkout and stock workflows, never as other income.
+CREATE FUNCTION pos.income_account_allowed(account_type text, account_code text) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog, pos, pg_temp AS $$
+    SELECT account_type = 'revenue' AND account_code NOT IN ('4000', '4100')
+$$;
+
+CREATE FUNCTION pos.record_income(scope_id uuid, command uuid, branch uuid, income_day date,
+    account_code text, received_into text, amount_minor bigint, payer text, note text,
+    reverse_target uuid, reason text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pos, pg_temp AS $$
+DECLARE
+    actor uuid := context_user_id();
+    payer_text text := btrim(payer);
+    note_text text := nullif(btrim(note), '');
+    reason_text text := nullif(btrim(reason), '');
+    business_zone text;
+    recorded_at timestamptz;
+    posting_at timestamptz;
+    income_account chart_of_accounts%ROWTYPE;
+    tender_account chart_of_accounts%ROWTYPE;
+    original income_entries%ROWTYPE;
+    saved income_entries%ROWTYPE;
+    journal_id uuid;
+BEGIN
+    IF pos.has_business_permission(scope_id, 'accounting.read') IS DISTINCT FROM true OR
+       pos.has_business_permission(scope_id, 'accounting.write') IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'Accounting read and write permissions required' USING ERRCODE = '42501';
+    END IF;
+    IF command IS NULL OR income_day IS NULL OR NOT isfinite(income_day) OR income_day < '0001-01-01'::date THEN
+        RAISE EXCEPTION 'Invalid income command' USING ERRCODE = '22023';
+    END IF;
+    IF reverse_target IS NULL THEN
+        IF branch IS NULL OR account_code IS NULL OR received_into NOT IN ('cash', 'bank')
+            OR amount_minor IS NULL OR amount_minor NOT BETWEEN 1 AND 99999999999999
+            OR payer_text IS NULL OR length(payer_text) NOT BETWEEN 1 AND 120
+            OR (note_text IS NOT NULL AND length(note_text) > 250) OR reason_text IS NOT NULL THEN
+            RAISE EXCEPTION 'Invalid income details' USING ERRCODE = 'P0531';
+        END IF;
+    ELSIF reason_text IS NULL OR length(reason_text) > 250 THEN
+        RAISE EXCEPTION 'A reversal reason is required' USING ERRCODE = 'P0531';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended('pos:income:' || scope_id::text || ':' || command::text, 0));
+    SELECT * INTO saved FROM income_entries WHERE (business_id, command_id) = (scope_id, command);
+    IF FOUND THEN
+        IF reverse_target IS NULL THEN
+            SELECT * INTO income_account FROM chart_of_accounts
+            WHERE (business_id, id) = (scope_id, saved.account_id);
+            IF (saved.created_by, saved.branch_id, saved.income_date, income_account.code, saved.received_into,
+                    saved.amount_minor, saved.payer, saved.note, saved.reverses_income_id)
+                IS DISTINCT FROM (actor, branch, income_day, account_code, received_into,
+                    amount_minor, payer_text, note_text, NULL::uuid) THEN
+                RAISE EXCEPTION 'Income command already used' USING ERRCODE = 'P0532';
+            END IF;
+        ELSIF (saved.created_by, saved.income_date, saved.reverses_income_id, saved.reversal_reason)
+            IS DISTINCT FROM (actor, income_day, reverse_target, reason_text) THEN
+            RAISE EXCEPTION 'Income command already used' USING ERRCODE = 'P0532';
+        END IF;
+        RETURN saved.id;
+    END IF;
+
+    SELECT time_zone INTO STRICT business_zone FROM businesses WHERE id = scope_id FOR SHARE;
+    recorded_at := clock_timestamp();
+    IF income_day > (recorded_at AT TIME ZONE business_zone)::date THEN
+        RAISE EXCEPTION 'Income date is in the future' USING ERRCODE = 'P0533';
+    END IF;
+    posting_at := CASE WHEN (recorded_at AT TIME ZONE business_zone)::date = income_day THEN recorded_at
+        ELSE income_day::timestamp AT TIME ZONE business_zone END;
+    IF (posting_at AT TIME ZONE business_zone)::date <> income_day THEN
+        RAISE EXCEPTION 'Invalid business-local income date' USING ERRCODE = 'P0533';
+    END IF;
+
+    IF reverse_target IS NOT NULL THEN
+        SELECT * INTO original FROM income_entries WHERE (business_id, id) = (scope_id, reverse_target) FOR NO KEY UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Income not found' USING ERRCODE = 'P0534';
+        END IF;
+        IF original.reverses_income_id IS NOT NULL OR EXISTS (
+            SELECT 1 FROM income_entries WHERE (business_id, reverses_income_id) = (scope_id, reverse_target)
+        ) THEN
+            RAISE EXCEPTION 'Income cannot be reversed again' USING ERRCODE = 'P0535';
+        END IF;
+        IF income_day < original.income_date THEN
+            RAISE EXCEPTION 'Reversal date precedes original income' USING ERRCODE = 'P0533';
+        END IF;
+        branch := original.branch_id;
+        received_into := original.received_into;
+        amount_minor := original.amount_minor;
+        payer_text := original.payer;
+        note_text := original.note;
+        SELECT * INTO income_account FROM chart_of_accounts
+        WHERE (business_id, id) = (scope_id, original.account_id);
+    ELSE
+        IF NOT EXISTS (SELECT 1 FROM branches WHERE (business_id, id) = (scope_id, branch)) THEN
+            RAISE EXCEPTION 'Branch not found' USING ERRCODE = 'P0534';
+        END IF;
+        SELECT * INTO income_account FROM chart_of_accounts
+        WHERE (business_id, code) = (scope_id, account_code);
+        IF NOT FOUND OR NOT pos.income_account_allowed(income_account.type, income_account.code) THEN
+            RAISE EXCEPTION 'Account is unavailable for income' USING ERRCODE = 'P0536';
+        END IF;
+    END IF;
+    SELECT * INTO STRICT tender_account FROM chart_of_accounts
+    WHERE (business_id, code) = (scope_id, CASE received_into WHEN 'cash' THEN '1000' ELSE '1020' END);
+
+    INSERT INTO income_entries (business_id, branch_id, command_id, income_date, account_id, received_into,
+        amount_minor, payer, note, reverses_income_id, reversal_reason, created_by, created_at)
+    VALUES (scope_id, branch, command, income_day, income_account.id, received_into,
+        amount_minor, payer_text, note_text, reverse_target, reason_text, actor, recorded_at)
+    RETURNING * INTO saved;
+    INSERT INTO journal_entries (business_id, source_income_id, description, created_by, created_at)
+    VALUES (scope_id, saved.id,
+        CASE WHEN reverse_target IS NULL THEN 'Income: ' ELSE 'Income reversal: ' END
+            || income_account.name || ' — ' || payer_text,
+        actor, posting_at)
+    RETURNING id INTO journal_id;
+    INSERT INTO journal_entry_lines (business_id, journal_entry_id, account_id, debit_minor, credit_minor) VALUES
+        (scope_id, journal_id, tender_account.id,
+            CASE WHEN reverse_target IS NULL THEN amount_minor ELSE 0 END,
+            CASE WHEN reverse_target IS NULL THEN 0 ELSE amount_minor END),
+        (scope_id, journal_id, income_account.id,
+            CASE WHEN reverse_target IS NULL THEN 0 ELSE amount_minor END,
+            CASE WHEN reverse_target IS NULL THEN amount_minor ELSE 0 END);
+    UPDATE income_entries SET journal_entry_id = journal_id WHERE (business_id, id) = (scope_id, saved.id);
+    INSERT INTO audit_logs (business_id, actor_id, action, entity_type, entity_id, details)
+    VALUES (scope_id, actor, CASE WHEN reverse_target IS NULL THEN 'record' ELSE 'reverse' END, 'income', saved.id,
+        jsonb_build_object('incomeDate', income_day, 'accountCode', income_account.code, 'receivedInto', received_into,
+            'amountMinor', amount_minor, 'reversesId', reverse_target));
+    RETURN saved.id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION pos.ledger_source(entry pos.journal_entries) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pos, pg_temp AS $$
+    SELECT CASE WHEN entry.source_sale_id IS NOT NULL THEN 'sale'
+        WHEN entry.source_sale_return_id IS NOT NULL THEN 'sale_return'
+        WHEN entry.source_inventory_movement_id IS NOT NULL THEN 'inventory'
+        WHEN entry.source_payable_id IS NOT NULL THEN 'payables'
+        WHEN entry.source_receivable_id IS NOT NULL THEN 'receivables'
+        WHEN entry.source_register_transfer_id IS NOT NULL THEN 'register_transfer'
+        WHEN entry.source_expense_id IS NOT NULL THEN 'expense'
+        WHEN entry.source_income_id IS NOT NULL THEN 'income'
+        WHEN entry.reverses_journal_id IS NOT NULL THEN 'manual_journal_reversal'
+        WHEN entry.manual_command_id IS NOT NULL THEN 'manual_journal' ELSE 'other' END
+$$;
+
+REVOKE ALL ON FUNCTION pos.create_income_accounts(), pos.income_account_allowed(text, text),
+    pos.record_income(uuid, uuid, uuid, date, text, text, bigint, text, text, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pos.income_account_allowed(text, text),
+    pos.record_income(uuid, uuid, uuid, date, text, text, bigint, text, text, uuid, text) TO pos_runtime;

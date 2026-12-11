@@ -21,6 +21,7 @@ const headings = { 'journal-entries': 'Journal entries', 'general-ledger': 'Gene
 const sources: Record<string, string> = {
   sale: 'Sale', sale_return: 'Sale return', inventory: 'Inventory', payables: 'Supplier payables', receivables: 'Customer receivables',
   register_transfer: 'Drawer transfer', manual_journal: 'Manual journal', manual_journal_reversal: 'Manual journal reversal',
+  expense: 'Expense', income: 'Income', petty_cash: 'Petty cash',
 }
 const sourceLabel = (source: string) => sources[source] ?? 'Other posting'
 const cashCode = '1000'

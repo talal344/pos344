@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Package, Plus, Printer, ReceiptText, ScanLine, Search, ShoppingCart, Trash2, UserRound } from 'lucide-react'
-import { ApiError, businessDate, endpoint, money, paymentLabels, quantity, request, salePayments } from './api'
+import { ApiError, businessDate, endpoint, money, paymentLabels, quantity, receiptContactLines, request, salePayments } from './api'
 import type { Customer, Page, PaymentMethod, Product, Sale, SaleDetail, SalePayment, SalePaymentInput, WorkspaceScope } from './api'
 import { useSaleSync } from './SaleSync'
 import { PartialReturnForm, SaleReturnForm, SaleReturnReceipt } from './SaleReturns'
@@ -141,7 +141,11 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
     (line.product.recipe && units(line.quantity, 3) % 1000n !== 0n) ||
     units(line.quantity, 3) > units(line.product.sellableStock ?? line.product.stock ?? '0', 3))
   const external = method !== 'cash'
+  const enabledMethods = business.paymentMethods ?? Object.keys(paymentLabels)
+  const splitMethods = (['cash', 'card', 'bank_transfer'] as SplitMethod[])
+    .filter((value) => enabledMethods.includes(value))
   const canChargeAccount = business.permissions.includes('accounting.write') && business.permissions.includes('customers.read')
+    && enabledMethods.includes('on_account')
   const validReference = referencePattern.test(reference.trim())
   const splitPaid = split.reduce((sum, row) => sum + (amountPattern.test(row.amount) ? units(row.amount, 2) : 0n), 0n)
   const splitKeys = split.filter((row) => row.method === 'cash' || row.reference.trim())
@@ -284,14 +288,15 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
               const next = event.target.value as PaymentMethod | 'split'
               setMethod(next)
               setReference('')
-              setSplit(next === 'split' ? [paymentDraft('cash'), paymentDraft('card')] : [])
+              setSplit(next === 'split' ? [paymentDraft('cash'), paymentDraft(splitMethods.find((value) => value !== 'cash') ?? 'cash')] : [])
             }}>
-              {Object.entries(paymentLabels).filter(([value]) => value !== 'on_account' || canChargeAccount)
+              {Object.entries(paymentLabels)
+                .filter(([value]) => enabledMethods.includes(value) && (value !== 'on_account' || canChargeAccount))
                 .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              <option value="split">Split payment</option>
+              {splitMethods.length >= 2 && <option value="split">Split payment</option>}
             </select>
           </Field>
-          {method === 'split' && <SplitPayments rows={split} setRows={setSplit} disabled={pending} online={online}
+          {method === 'split' && <SplitPayments rows={split} setRows={setSplit} disabled={pending} online={online} methods={splitMethods}
             remaining={total - splitPaid} duplicate={duplicatePayment} currency={business.currency} />}
           {method === 'on_account' && <p className="page-subtitle">{online
             ? 'Select a customer to charge this sale to their account.' : 'Reconnect to record a credit sale.'}</p>}
@@ -317,9 +322,9 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
   </section>
 }
 
-function SplitPayments({ rows, setRows, disabled, online, remaining, duplicate, currency }: {
+function SplitPayments({ rows, setRows, disabled, online, remaining, duplicate, currency, methods }: {
   rows: PaymentDraft[]; setRows: (rows: PaymentDraft[]) => void; disabled: boolean; online: boolean
-  remaining: bigint; duplicate: boolean; currency: string
+  remaining: bigint; duplicate: boolean; currency: string; methods: SplitMethod[]
 }) {
   function change(id: string, update: Partial<Omit<PaymentDraft, 'id'>>) {
     setRows(rows.map((row) => row.id === id ? { ...row, ...update } : row))
@@ -333,8 +338,7 @@ function SplitPayments({ rows, setRows, disabled, online, remaining, duplicate, 
         return <div className="split-payment" key={row.id}>
           <Field label={`${label} method`}>
             <select value={row.method} onChange={(event) => change(row.id, { method: event.target.value as SplitMethod, reference: '' })}>
-              {Object.entries(paymentLabels).filter(([value]) => value !== 'on_account').map(([value, name]) =>
-                <option key={value} value={value}>{name}</option>)}
+              {methods.map((value) => <option key={value} value={value}>{paymentLabels[value]}</option>)}
             </select>
           </Field>
           <Field label={`${label} amount`} error={row.amount && (!amountPattern.test(row.amount) || units(row.amount, 2) === 0n)
@@ -351,7 +355,7 @@ function SplitPayments({ rows, setRows, disabled, online, remaining, duplicate, 
         </div>
       })}
       <button className="button button-sm" type="button" disabled={rows.length >= maxPayments}
-        onClick={() => setRows([...rows, paymentDraft('card')])}><Plus size={15} /> Add payment</button>
+        onClick={() => setRows([...rows, paymentDraft(methods.find((value) => value !== 'cash') ?? 'cash')])}><Plus size={15} /> Add payment</button>
     </fieldset>
     <div><span>{remaining < 0n ? 'Over by' : 'Remaining to allocate'}</span>
       <b>{money(decimal(remaining < 0n ? -remaining : remaining), currency)}</b></div>
@@ -453,7 +457,10 @@ function Receipt({ token, sale, scope, onClose, returnSale, partialReturn, viewR
   const currency = sale.currency ?? scope.business.currency
   const payments = salePayments(sale)
   const single = payments.length === 1 ? payments[0] : undefined
-  const receiptText = [scope.business.name, `Sale ${sale.number}`, businessDate(sale.createdAt, scope.business.timeZone),
+  const contactLines = receiptContactLines(scope.business)
+  const receiptText = [scope.business.name,
+    ...(scope.business.receiptHeader ? [scope.business.receiptHeader] : []), ...contactLines,
+    `Sale ${sale.number}`, businessDate(sale.createdAt, scope.business.timeZone),
     `Customer: ${sale.customerName ?? 'Walk-in'}`, `Status: ${sale.status.replaceAll('_', ' ')}`, '',
     ...sale.items.flatMap((item) => [item.name, `${item.sku} · ${quantity(item.quantity)} · ${money(item.total, currency)}`,
       ...(sale.tracking ?? []).filter((tag) => tag.productId === item.productId).map((tag) =>
@@ -463,10 +470,13 @@ function Receipt({ token, sale, scope, onClose, returnSale, partialReturn, viewR
     ...(sale.taxRateBps === 0 ? [] : [`Sales tax (${sale.taxRateBps / 100}%): ${money(sale.tax, currency)}`]),
     `Total: ${money(sale.total, currency)}`,
     ...payments.map(({ method, amount, reference }) => `${paymentLabels[method]}: ${money(amount, currency)}${reference ? ` · Ref ${reference}` : ''}`),
+    ...(scope.business.receiptFooter ? ['', scope.business.receiptFooter] : []),
   ].join('\n')
   return <Modal title="Sale receipt" description={sale.number} className="receipt-dialog" onClose={onClose}>
     <div className="receipt-body">
       <div className="receipt-meta"><span className="metric-icon tint-teal"><CheckCircle2 size={18} /></span><div><strong>{scope.business.name}</strong><small>{businessDate(sale.createdAt, scope.business.timeZone)}</small></div><Status value={sale.status} /></div>
+      {scope.business.receiptHeader && <p className="receipt-customer">{scope.business.receiptHeader}</p>}
+      {contactLines.map((line) => <p className="receipt-customer" key={line}>{line}</p>)}
       <p className="receipt-customer"><strong>Customer</strong> {sale.customerName ?? 'Walk-in'}</p>
       <table className="data-table"><thead><tr><th>Product</th><th className="numeric">Qty</th><th className="numeric">Line subtotal</th></tr></thead><tbody>
         {sale.items.map((item) => <tr key={item.productId}><td>{item.name}<small className="receipt-sku">{item.sku}</small>
@@ -489,6 +499,7 @@ function Receipt({ token, sale, scope, onClose, returnSale, partialReturn, viewR
       <div className="receipt-total"><span>{single?.method === 'on_account' ? 'Charged to account'
         : single ? `${paymentLabels[single.method]} payment` : 'Total paid'}</span><strong>{money(sale.total, currency)}</strong></div>
       {single?.reference && <p className="receipt-customer"><strong>Payment reference</strong> {single.reference}</p>}
+      {scope.business.receiptFooter && <p className="receipt-customer">{scope.business.receiptFooter}</p>}
     </div>
     {scope.business.permissions.includes('sales.write') && scope.business.permissions.includes('sales.read') &&
       <ReceiptEmail token={token} businessId={scope.business.id} saleId={sale.id} />}
@@ -496,7 +507,7 @@ function Receipt({ token, sale, scope, onClose, returnSale, partialReturn, viewR
       {returnSale && <button className="button" type="button" onClick={returnSale}>Record full return</button>}
       {partialReturn && <button className="button" type="button" onClick={partialReturn}>Record partial return</button>}
       {viewReturn && <button className="button" type="button" onClick={viewReturn}>View return</button>}
-      <PrintButton receiptText={receiptText}><Printer size={16} /> Print receipt</PrintButton></div>
+      <PrintButton receiptText={receiptText} defaultPaper={scope.business.receiptPaperWidth === 80 ? 80 : 58}><Printer size={16} /> Print receipt</PrintButton></div>
   </Modal>
 }
 

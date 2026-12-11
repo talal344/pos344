@@ -16,6 +16,15 @@ export type BusinessScope = {
   currency: string;
   timeZone: string;
   taxRateBps: number;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  taxNumber: string | null;
+  receiptHeader: string | null;
+  receiptFooter: string | null;
+  receiptShowContact: boolean;
+  receiptPaperWidth: number;
+  paymentMethods: string[];
   checkoutAccess: { state: 'active' | 'paused' | 'expired'; offline: boolean };
   role: string;
   permissions: string[];
@@ -56,7 +65,13 @@ async function saveUser(client: PoolClient, identity: Identity): Promise<void> {
 async function listBusinesses(client: PoolClient, userId: string, businessId: string | null = null): Promise<BusinessScope[]> {
   const { rows } = await client.query<BusinessScope>(`
     SELECT b.id, b.name, b.industry AS category, business_enabled_modules(b.id) AS modules,
-      b.country, b.currency, b.time_zone AS "timeZone", b.tax_rate_bps AS "taxRateBps", r.name AS role,
+      b.country, b.currency, b.time_zone AS "timeZone", b.tax_rate_bps AS "taxRateBps",
+      b.address, b.phone, b.email, b.tax_number AS "taxNumber",
+      b.receipt_header AS "receiptHeader", b.receipt_footer AS "receiptFooter",
+      b.receipt_show_contact AS "receiptShowContact", b.receipt_paper_width AS "receiptPaperWidth",
+      ARRAY(SELECT method FROM business_payment_methods
+            WHERE business_id = b.id AND enabled ORDER BY method) AS "paymentMethods",
+      r.name AS role,
       business_checkout_access(b.id) AS "checkoutAccess",
       ARRAY(SELECT rp.permission_key FROM role_permissions rp
             WHERE rp.business_id = b.id AND rp.role_id = r.id ORDER BY rp.permission_key) AS permissions,

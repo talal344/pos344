@@ -163,6 +163,14 @@ export class SalesService {
       if (discount > 0n && !membership.permissions.includes('sales.discount')) {
         throw new ApiError(403, 'PERMISSION_REQUIRED', 'Your role does not allow applying discounts.');
       }
+      const { rows: disabledTenders } = await client.query<{ method: string }>(`
+        SELECT method FROM business_payment_methods
+        WHERE business_id = $1 AND NOT enabled AND method = ANY($2::text[])`,
+      [businessId, [...tenderTotals.keys()]]);
+      if (disabledTenders.length) {
+        throw new ApiError(400, 'PAYMENT_METHOD_DISABLED',
+          `This business does not accept ${disabledTenders.map(({ method }) => tenderLabels[method as PaymentMethod].toLowerCase()).join(' or ')} payments.`);
+      }
       if (tenderTotals.has('on_account') && !membership.permissions.includes('accounting.write')) {
         throw new ApiError(403, 'PERMISSION_REQUIRED', 'Your role does not allow selling on customer accounts.');
       }
