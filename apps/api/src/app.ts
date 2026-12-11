@@ -66,7 +66,10 @@ class DatabaseShutdown implements OnApplicationShutdown {
   controllers: [MembersController, BranchesController, AuditLogsController, PaymentMethodsController, ReceiptSettingsController, BusinessProfileController, BusinessSupportController, PlatformSupportController, ReceiptEmailController, ReportsController, IndustrySettingsController, RestaurantController, RestaurantRecipesController, RestaurantProductionController, KitchenController, ElectronicsController, WarrantyClaimsController, ApparelController, PlatformController, AccountingController, BankReconciliationController, ExpensesController, IncomeController, PettyCashController, CustomerLedgerController, SupplierLedgerController, PayablesController, ReceivablesController, CashRegisterController, CashReserveController, OfflineSyncController, SaleReturnController, PurchasingController, StockOperationsController, HealthController, WorkspaceController, DashboardController, ProductController, InventoryController, SalesController, CustomerController],
   providers: [AccountingService, ContactLedgersService, PayablesService, ReceivablesService, CashRegisterService, CashReserveService, OfflineSyncService, SaleReturnService, WorkspaceService, ProductService, DashboardService, InventoryService, InventoryOperations, PurchasingService, SalesService, CustomerService, DatabaseShutdown, AuthGuard,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
-    { provide: Database, useFactory: () => new Database(requireEnv('DATABASE_URL')) },
+    { provide: Database, useFactory: () => new Database(requireEnv('DATABASE_URL'), {
+      poolMax: Number(process.env.DATABASE_POOL_MAX) || undefined,
+      caCert: process.env.DATABASE_CA_CERT || undefined,
+    }) },
     { provide: AUTH_CLIENT, useFactory: () => makeAuthClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_PUBLISHABLE_KEY', process.env.SUPABASE_ANON_KEY)) },
   ],
 })

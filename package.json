@@ -16,6 +16,7 @@
     "db:provision": "node --env-file-if-exists=.env scripts/provision-db.mjs",
     "db:migrate": "pnpm --filter @pos-pro/database migrate",
     "db:seed": "node --env-file-if-exists=.env scripts/seed-demo.mjs",
+    "db:backup": "node --env-file-if-exists=.env scripts/backup-db.mjs",
     "db:restore:drill": "node --env-file-if-exists=.env scripts/restore-drill.mjs",
     "test:release": "node --env-file-if-exists=.env scripts/release-smoke.mjs",
     "platform:admin": "node --env-file-if-exists=.env scripts/platform-admin.mjs"

@@ -1,12 +1,29 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
+import { rootCertificates } from 'node:tls';
 import { Client } from 'pg';
 
-const connectionString = process.env.DATABASE_MIGRATION_URL;
-if (!connectionString) throw new Error('DATABASE_MIGRATION_URL is required.');
+const rawConnectionString = process.env.DATABASE_MIGRATION_URL;
+if (!rawConnectionString) throw new Error('DATABASE_MIGRATION_URL is required.');
+// Hosted Supabase signs database certificates with its own root CA. When the
+// operator supplies it via DATABASE_CA_CERT, verify properly; strip ssl*
+// URL parameters so node-postgres does not replace this configuration.
+const connection = new URL(rawConnectionString);
+let ssl;
+if (process.env.DATABASE_CA_CERT) {
+  for (const name of [...connection.searchParams.keys()]) {
+    if (name.startsWith('ssl')) connection.searchParams.delete(name);
+  }
+  ssl = { ca: [...rootCertificates, process.env.DATABASE_CA_CERT], rejectUnauthorized: true };
+}
 const directory = new URL('../migrations/', import.meta.url);
 const migrations = (await readdir(directory)).filter((name) => /^\d{4}_.+\.sql$/u.test(name)).sort();
-const client = new Client({ connectionString, application_name: 'pos-pro-migrator', connectionTimeoutMillis: 5000 });
+const client = new Client({
+  connectionString: connection.toString(),
+  application_name: 'pos-pro-migrator',
+  connectionTimeoutMillis: 5000,
+  ...(ssl ? { ssl } : {}),
+});
 
 await client.connect();
 try {

@@ -20,6 +20,15 @@ async function rejectInSavepoint(client, operation, sqlState) {
 
 test('runtime connection rejects the migrator role', () => {
   assert.throws(() => new Database('postgresql://postgres@127.0.0.1/postgres'), /pos_runtime/u);
+  assert.throws(() => new Database('postgresql://postgres.abcdefghijklmnopqrst@aws-0-eu-west-1.pooler.supabase.com:6543/postgres'), /pos_runtime/u);
+});
+
+test('runtime connection accepts the Supabase pooler username form', async () => {
+  const database = new Database(
+    'postgresql://pos_runtime.abcdefghijklmnopqrst:secret@aws-0-eu-west-1.pooler.supabase.com:6543/postgres',
+    { poolMax: 2 },
+  );
+  await database.close();
 });
 
 test('PostgreSQL enforces identity, tenant, role and ledger boundaries', { skip: !integration }, async (suite) => {
