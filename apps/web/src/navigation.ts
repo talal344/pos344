@@ -29,6 +29,8 @@ export const destinations = {
   'apparel-styles': target('Apparel Styles', Shirt, 'products.read', { onlineOnly: true, industries: ['clothing'] }),
   'product-export': target('Export Products', Package, 'products.read', { onlineOnly: true }),
   'product-import': target('Bulk Import', Package, 'products.write', { onlineOnly: true }),
+  'barcode-labels': target('Barcode Label Printing', Tags, 'products.read', { onlineOnly: true }),
+  'price-list': target('Price Lists', Tags, 'products.read', { onlineOnly: true }),
   stock: target('Current Stock', Warehouse, 'products.read'),
   'opening-stock': target('Opening Stock', Warehouse, 'inventory.write', { onlineOnly: true }),
   'stock-low': target('Low Stock Alerts', Boxes, 'products.read', { onlineOnly: true }),
@@ -156,7 +158,7 @@ export const catalog: CatalogItem[] = [
       action('brands'), action('units'), ...pending(Ruler, 'Unit Conversions'),
       ...pending(Tags, 'Product Variants'), action('apparel-styles'), ...pending(Package, 'Product Bundles', 'Product Attributes'),
     ]),
-    group('Pricing and Barcodes', Tags, pending(Tags, 'Price Management', 'Price Lists', 'Barcode Generator', 'Barcode Label Printing')),
+    group('Pricing and Barcodes', Tags, [...pending(Tags, 'Price Management'), action('price-list'), ...pending(Tags, 'Barcode Generator'), action('barcode-labels')]),
     group('Bulk Operations', Package, [action('product-import'), ...pending(Package, 'Bulk Price Update'), action('product-export')]),
   ]),
   group('Inventory', Boxes, [

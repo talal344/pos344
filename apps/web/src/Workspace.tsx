@@ -15,6 +15,7 @@ import { Modal, Skeleton, Wordmark } from './ui'
 const WorkspaceHelp = lazy(() => import('./WorkspaceHelp'))
 const ProductExport = lazy(() => import('./ProductExport'))
 const ProductImport = lazy(() => import('./ProductImport'))
+const BarcodeLabels = lazy(() => import('./BarcodeLabels'))
 const Customers = lazy(() => import('./Customers').then((module) => ({ default: module.Customers })))
 const CustomerEditor = lazy(() => import('./Customers').then((module) => ({ default: module.CustomerEditor })))
 const Dashboard = lazy(() => import('./Dashboard'))
@@ -214,6 +215,7 @@ export default function Workspace(props: WorkspaceProps) {
     if (id === 'categories' || id === 'brands' || id === 'units') return <CatalogSettings token={token} businessId={business.id} kind={id} editable={canWriteProducts} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'product-export') return <ProductExport token={token} scope={scope} />
     if (id === 'product-import') return <ProductImport token={token} scope={scope} />
+    if (id === 'barcode-labels' || id === 'price-list') return <BarcodeLabels token={token} scope={scope} view={id} />
     if (id === 'products') return <Products token={token} scope={scope} query={productQuery} setQuery={setProductQuery} add={canWriteProducts ? () => openTab('product-new') : undefined} edit={(productId) => openTab(productTab(productId))} />
     if (id === 'apparel-styles') return <Apparel token={token} scope={scope} openProduct={(productId) => openTab(productTab(productId))} />
     if (id === 'serial-warranties') return <ElectronicsWarranties token={token} scope={scope} openClaims={() => openTab('warranty-claims')} />
