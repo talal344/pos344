@@ -12,6 +12,8 @@ type CashierTotals = { saleCount: number; returnCount: number; sales: string; re
 type CashierItem = CashierTotals & { key: string; label: string }
 type ExpenseTotals = { entryCount: number; expenses: string; reversals: string; net: string }
 type ExpenseItem = ExpenseTotals & { accountCode: string; accountName: string }
+type IncomeTotals = { entryCount: number; income: string; reversals: string; net: string }
+type IncomeItem = IncomeTotals & { accountCode: string; accountName: string }
 
 const views = {
   'sales-product': { heading: 'Product-wise sales', path: 'reports/sales-by-product', label: 'Product',
@@ -20,8 +22,12 @@ const views = {
     subtitle: 'Line totals before discount and tax · Returns use their posting date', empty: 'No posted sales or returns in this period' },
   'sales-cashier': { heading: 'Cashier-wise sales', path: 'reports/sales-by-cashier', label: 'Cashier',
     subtitle: 'Returns are attributed to the cashier who made the sale', empty: 'No posted sales or returns in this period' },
+  'sales-customer': { heading: 'Customer-wise sales', path: 'reports/sales-by-customer', label: 'Customer',
+    subtitle: 'Walk-in sales grouped separately · Returns follow the original sale', empty: 'No posted sales or returns in this period' },
   'expense-report': { heading: 'Expense reports', path: 'reports/expenses', label: 'Expense account',
     subtitle: 'Reversals subtract from recorded expenses', empty: 'No recorded expenses in this period' },
+  'income-report': { heading: 'Income reports', path: 'reports/income', label: 'Income account',
+    subtitle: 'Reversals subtract from recorded income', empty: 'No recorded income in this period' },
 } as const
 export type BreakdownView = keyof typeof views
 
@@ -45,13 +51,18 @@ const columns: Record<BreakdownView, Column[]> = {
   'sales-cashier': [qty('Sales', 'saleCount'), qty('Returns', 'returnCount'),
     amt('Sales before tax', 'sales'), amt('Returns before tax', 'returns'), amt('Net discounts', 'discount'),
     amt('Net revenue', 'netRevenue'), amt('Net tax', 'tax'), amt('Net total', 'total')],
+  'sales-customer': [qty('Sales', 'saleCount'), qty('Returns', 'returnCount'),
+    amt('Sales before tax', 'sales'), amt('Returns before tax', 'returns'), amt('Net discounts', 'discount'),
+    amt('Net revenue', 'netRevenue'), amt('Net tax', 'tax'), amt('Net total', 'total')],
   'expense-report': [qty('Entries', 'entryCount'), amt('Expenses', 'expenses'),
+    amt('Reversals', 'reversals'), amt('Net', 'net')],
+  'income-report': [qty('Entries', 'entryCount'), amt('Income', 'income'),
     amt('Reversals', 'reversals'), amt('Net', 'net')],
 }
 
 type ReportData = ReportRange & {
-  items: Array<BreakdownItem | CashierItem | ExpenseItem>
-  totals: BreakdownTotals | CashierTotals | ExpenseTotals
+  items: Array<BreakdownItem | CashierItem | ExpenseItem | IncomeItem>
+  totals: BreakdownTotals | CashierTotals | ExpenseTotals | IncomeTotals
 }
 
 export default function BreakdownReport({ token, scope, online, view }: {
