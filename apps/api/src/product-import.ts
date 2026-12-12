@@ -157,7 +157,7 @@ async function resolveCatalogEntry(
     ? 'lower(name) = lower($2) OR lower(abbreviation) = lower($2)'
     : 'lower(name) = lower($2)';
   const { rows: [found] } = await client.query<{ id: string }>(
-    `SELECT id FROM ${kind} WHERE business_id = $1 AND (${match}) ORDER BY created_at, id LIMIT 1`,
+    `SELECT id FROM ${kind} WHERE business_id = $1 AND (${match}) ORDER BY id LIMIT 1`,
     [businessId, name]);
   if (found) {
     cache.set(key, found.id);
@@ -170,22 +170,22 @@ async function resolveCatalogEntry(
     for (let attempt = 0; attempt < 20 && !created; attempt += 1) {
       const abbreviation = attempt === 0 ? name.slice(0, 16) : `${name.slice(0, 13)}-${attempt + 1}`;
       const { rows } = await client.query<{ id: string }>(`
-        INSERT INTO units (business_id, name, abbreviation, created_by) VALUES ($1, $2, $3, $4)
+        INSERT INTO units (business_id, name, abbreviation) VALUES ($1, $2, $3)
         ON CONFLICT DO NOTHING RETURNING id
-      `, [businessId, name, abbreviation, actorId]);
+      `, [businessId, name, abbreviation]);
       created = rows[0];
       if (!created) {
         const { rows: [again] } = await client.query<{ id: string }>(
-          `SELECT id FROM units WHERE business_id = $1 AND (${match}) ORDER BY created_at, id LIMIT 1`,
+          `SELECT id FROM units WHERE business_id = $1 AND (${match}) ORDER BY id LIMIT 1`,
           [businessId, name]);
         if (again) created = again;
       }
     }
   } else {
     const { rows } = await client.query<{ id: string }>(`
-      INSERT INTO ${kind} (business_id, name, created_by) VALUES ($1, $2, $3)
+      INSERT INTO ${kind} (business_id, name) VALUES ($1, $2)
       ON CONFLICT (business_id, name) DO NOTHING RETURNING id
-    `, [businessId, name, actorId]);
+    `, [businessId, name]);
     created = rows[0];
     if (!created) {
       const { rows: [again] } = await client.query<{ id: string }>(
