@@ -810,3 +810,9 @@ See [ROADMAP.md](ROADMAP.md) for phase gates.
 - First live smoke test on the deployed app (Talal's business "Talal Super Mart"): sign-in, onboarding and product creation work; opening-stock receipt, stock adjustment and expense recording return HTTP 500, so no sale could be rung yet. Reads and catalog writes are healthy; the failing writes all post through database functions (journal/movement posting).
 - `ApiExceptionFilter` logged only the exception name, which for PostgreSQL errors is the literal string `error`, hiding the cause. It now logs the message plus pg `code`/`detail`/`constraint`/`table`/`routine` and the stack server-side; client responses stay generic.
 - **Remaining work.** Redeploy, reproduce one failing write, read the real pg error from logs, fix the root cause, and finish the smoke test (stock → sale → expense → dashboard).
+
+## Retail v1 Tier 1: missing journal validator restored - 2026-12-12
+
+- The improved exception logging named the smoke-test failure: `function ensure_balanced_journal(uuid, uuid) does not exist` (42883). Root cause was the earlier schema-qualification fix: migration `0019` originally maintained the validator in `pg_catalog` and dropped the `pos` copy; pointing its `CREATE` at `pos` while leaving the `DROP` deleted the only copy on hosted Supabase, so every journal-posting write failed. The foundation triggers resolve the validator under `search_path = pg_catalog, pos`, so a `pos` copy is sufficient.
+- Migration `0052` recreates `pos.ensure_balanced_journal` with the `0019` body and the foundation execute grant for `pos_runtime`. It is idempotent (`CREATE OR REPLACE`), so applying it directly and later through the migrator is safe.
+- **Remaining work.** Apply `0052` to the hosted database, rerun the smoke test end to end (opening stock, sale, expense, dashboard), and add a migration-verification step that runs as a non-superuser so `pg_catalog` assumptions cannot pass locally again.
