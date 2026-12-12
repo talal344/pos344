@@ -1,4 +1,4 @@
-import { BadgeHelp, BadgePercent, Boxes, CirclePlus, ClipboardList, Ellipsis, Layers3, LayoutDashboard, Package, ReceiptText, Ruler, Settings, ShieldCheck, Shirt, ShoppingCart, Store, Tags, TrendingUp, UserRound, Users, Warehouse } from 'lucide-react'
+import { BadgeHelp, BadgePercent, Boxes, CirclePlus, ClipboardList, Gift, Layers3, LayoutDashboard, Package, ReceiptText, Ruler, Settings, ShieldCheck, Shirt, ShoppingCart, Store, Tags, TrendingUp, UserRound, Users, Warehouse } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Business } from './api'
 import { enabledIndustryModules } from './industry'
@@ -24,7 +24,9 @@ export const destinations = {
   'quick-sale': target('Quick Sale', ShoppingCart, 'sales.write', { entitlement: 'checkout' }),
   'held-transactions': target('Held Transactions', ReceiptText, 'sales.write', { onlineOnly: true }),
   quotations: target('Quotations', ReceiptText, ['sales.read', 'sales.write'], { onlineOnly: true }),
+  'sales-orders': target('Sales Orders', ReceiptText, ['sales.read', 'sales.write'], { onlineOnly: true }),
   promotions: target('Promotions', BadgePercent, 'promotions.manage', { onlineOnly: true }),
+  loyalty: target('Loyalty Management', Gift, 'loyalty.manage', { onlineOnly: true }),
   'discount-report': target('Discount Reports', BadgePercent, 'sales.read', { onlineOnly: true }),
   products: target('Products', Package, 'products.read', { shortcut: 'Alt+3' }),
   'product-new': target('Add Product', CirclePlus, 'products.write', { shortcut: 'Alt+4' }),
@@ -149,7 +151,7 @@ export const catalog: CatalogItem[] = [
   group('Sales', ShoppingCart, [
     action('sale-new'), action('quick-sale'), action('promotions'),
     group('Transactions', ReceiptText, [
-      action('sales'), alias('sales', 'Sales Invoices'), ...pending(ReceiptText, 'Sales Orders'), action('quotations'),
+      action('sales'), alias('sales', 'Sales Invoices'), action('sales-orders'), action('quotations'),
       ...pending(ReceiptText, 'Proforma Invoices', 'Delivery Notes'),
       alias('customer-receivables', 'Credit Sales'), action('held-transactions'),
       action('sale-returns', 'Sales Returns'), ...pending(ReceiptText, 'Refunds and Exchanges', 'Credit Notes'),
@@ -193,7 +195,7 @@ export const catalog: CatalogItem[] = [
   group('Contacts', Users, [
     group('Customers', Users, [
       action('customers', 'All Customers'), action('customer-new'), ...pending(Users, 'Customer Groups'), action('customer-ledger'),
-      alias('customer-receivables', 'Credit Collection'), ...pending(Users, 'Customer Statements', 'Loyalty Management'),
+      alias('customer-receivables', 'Credit Collection'), ...pending(Users, 'Customer Statements'), action('loyalty'),
     ]),
     group('Suppliers', Users, [
       action('suppliers'), action('supplier-new'), action('supplier-ledger'), ...pending(Users, 'Supplier Payments', 'Supplier Statements'),
@@ -257,11 +259,6 @@ export const catalog: CatalogItem[] = [
     action('updates'), action('about', 'About Software'), action('system-information'),
   ]),
 ]
-
-export const quickActions = [alias('sale-new', 'New sale'), alias('quick-sale', 'Quick sale'), alias('product-new', 'Add product'),
-  alias('customer-new', 'Add customer'), alias('stock', 'Check stock'), alias('sales', 'Sales history')]
-
-export const overflowMenu = (children: MenuItem[]): MenuItem => ({ label: 'More', icon: Ellipsis, children })
 
 export type NavigationAccess = {
   business: Pick<Business, 'permissions' | 'category' | 'modules' | 'checkoutAccess'>

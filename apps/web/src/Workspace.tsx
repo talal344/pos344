@@ -2,14 +2,15 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react
 import { useNavigate } from 'react-router-dom'
 import { DesktopUpdates, useDesktopUpdateVersion } from './DesktopUpdates'
 import * as Dropdown from '@radix-ui/react-dropdown-menu'
-import { CircleHelp, CircleX, Command, Ellipsis, History, LayoutDashboard, Moon, RefreshCw, Sun, Wifi, WifiOff, X } from 'lucide-react'
+import { CircleHelp, CircleX, Ellipsis, History, LayoutDashboard, Moon, RefreshCw, Sun, Wifi, WifiOff, X } from 'lucide-react'
 import type { Profile, WorkspaceScope } from './api'
 import { brandName, businessDate, store, stored, version } from './api'
 import { GlobalSearch } from './GlobalSearch'
 import { Header, useOnline } from './Header'
-import { availableMenus, catalog, customerTab, isAllowedTab, menuLeaves, productTab, quickActions, tabLabel, tabRoute } from './navigation'
+import { availableMenus, catalog, customerTab, isAllowedTab, menuLeaves, productTab, tabLabel, tabRoute } from './navigation'
 import type { NavigationAccess, TabId } from './navigation'
 import { SaleQueue, useSaleSync } from './SaleSync'
+import { Sidebar } from './Sidebar'
 import { Modal, Skeleton, Wordmark } from './ui'
 
 const WorkspaceHelp = lazy(() => import('./WorkspaceHelp'))
@@ -53,6 +54,8 @@ const QuickSale = lazy(() => import('./QuickSale').then((module) => ({ default: 
 const Promotions = lazy(() => import('./Promotions').then((module) => ({ default: module.Promotions })))
 const DiscountReport = lazy(() => import('./Promotions').then((module) => ({ default: module.DiscountReport })))
 const Quotations = lazy(() => import('./Quotations').then((module) => ({ default: module.Quotations })))
+const SalesOrders = lazy(() => import('./SalesOrders').then((module) => ({ default: module.SalesOrders })))
+const Loyalty = lazy(() => import('./Loyalty').then((module) => ({ default: module.Loyalty })))
 const SaleReturns = lazy(() => import('./SaleReturns').then((module) => ({ default: module.SaleReturns })))
 const Ledger = lazy(() => import('./Ledger'))
 const ChartOfAccounts = lazy(() => import('./Accounting').then((module) => ({ default: module.ChartOfAccounts })))
@@ -107,7 +110,8 @@ export default function Workspace(props: WorkspaceProps) {
     active: visibleTabs.some(({ id }) => id === tabState.active) ? tabState.active : visibleTabs[0]?.id ?? initial,
     recent: tabState.recent.filter(({ id }) => isAllowedTab(id, access)),
   }
-  const [hoverNavigation, setHoverNavigation] = useState(() => stored('pos-pro:menu-hover', false))
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => stored('pos-pro:sidebar-collapsed', false))
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const [dirtyTabs, setDirtyTabs] = useState<Partial<Record<TabId, boolean>>>({})
   const [confirmation, setConfirmation] = useState<null | (() => void)>(null)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -122,7 +126,7 @@ export default function Workspace(props: WorkspaceProps) {
   const canWriteSales = permissions.includes('sales.write')
 
   useEffect(() => { store(storageKey, tabState) }, [storageKey, tabState])
-  useEffect(() => { store('pos-pro:menu-hover', hoverNavigation) }, [hoverNavigation])
+  useEffect(() => { store('pos-pro:sidebar-collapsed', sidebarCollapsed) }, [sidebarCollapsed])
   useEffect(() => {
     const view = new URLSearchParams(window.location.search).get('view')
     if (view && view !== tabs.active) navigate(tabRoute(tabs.active), { replace: true })
@@ -210,7 +214,13 @@ export default function Workspace(props: WorkspaceProps) {
 
   function panel(tab: Tab) {
     const id = tab.id
-    if (id === 'dashboard') return <Dashboard token={token} scope={scope} canProducts={canReadProducts} canSales={canReadSales} openProducts={() => openTab('products')} openSales={() => openTab('sales')} />
+    if (id === 'dashboard') return <Dashboard token={token} scope={scope} canProducts={canReadProducts} canSales={canReadSales} openProducts={() => openTab('products')} openSales={() => openTab('sales')}
+      quickActions={([
+        ['quick-sale', 'Quick Sale', 'Fast cash checkout'], ['sale-new', 'New Sale', 'Full checkout'],
+        ['products', 'Products', 'Catalog and stock'], ['customer-new', 'Add Customer', 'New customer record'],
+        ['sales', 'Sales History', 'Invoices and returns'],
+      ] as const).filter(([tab]) => isAllowedTab(tab, access))
+        .map(([tab, label, hint]) => ({ id: tab, label, hint, onClick: () => openTab(tab) }))} />
     if (id === 'sales-forecast') return <SalesForecast token={token} scope={scope} online={online} />
     if (id === 'payment-method-report') return <PaymentMethodReport token={token} scope={scope} online={online} />
     if (id === 'sales-report' || id === 'sales-daily' || id === 'sales-monthly' || id === 'sales-yearly' || id === 'sales-branch' || id === 'sales-returns-report')
@@ -263,6 +273,8 @@ export default function Workspace(props: WorkspaceProps) {
     if (id === 'promotions') return <Promotions token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'discount-report') return <DiscountReport token={token} scope={scope} online={online} />
     if (id === 'quotations') return <Quotations token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
+    if (id === 'sales-orders') return <SalesOrders token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
+    if (id === 'loyalty') return <Loyalty token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'sale-returns') return <SaleReturns token={token} scope={scope} />
     if (id === 'journal-entries' || id === 'general-ledger' || id === 'cashbook') return <Ledger token={token} business={business} view={id} />
     if (id === 'chart-of-accounts') return <ChartOfAccounts token={token} business={business} />
@@ -298,7 +310,7 @@ export default function Workspace(props: WorkspaceProps) {
     if (id === 'stock-valuation') return <StockValuation {...inventory} />
     if (id === 'warehouse-setup') return <WarehouseSetup {...inventory} userId={user.id} />
     if (id === 'appearance') return <section className="page"><div className="page-heading"><div><p className="breadcrumb"><Sun size={14} /> Settings <span>/</span> Appearance</p><h1>Appearance and themes</h1><p className="page-subtitle">Choose how the workspace looks on this device.</p></div></div><article className="card appearance-card">
-      <div className="card-heading"><div><h2>Color mode</h2><p>Current theme: {dark ? 'Dark' : 'Light'}</p></div><button type="button" className="button" onClick={toggleTheme}>{dark ? <Sun size={16} /> : <Moon size={16} />}{dark ? 'Use light mode' : 'Use dark mode'}</button></div><label className="menu-setting"><input type="checkbox" checked={hoverNavigation} onChange={(event) => setHoverNavigation(event.target.checked)} /> Open desktop menus on hover</label></article></section>
+      <div className="card-heading"><div><h2>Color mode</h2><p>Current theme: {dark ? 'Dark' : 'Light'}</p></div><button type="button" className="button" onClick={toggleTheme}>{dark ? <Sun size={16} /> : <Moon size={16} />}{dark ? 'Use light mode' : 'Use dark mode'}</button></div><label className="menu-setting"><input type="checkbox" checked={sidebarCollapsed} onChange={(event) => setSidebarCollapsed(event.target.checked)} /> Collapse sidebar to icons</label></article></section>
     if (id === 'updates') return <section className="page"><div className="page-heading"><h1>Check for updates</h1></div><article className="card"><DesktopUpdates hasUnsaved={hasUnsaved} version={updateVersion} /></article></section>
     if (id === 'user-guide' || id === 'hardware-guide' || id === 'keyboard-shortcuts' || id === 'faq' || id === 'system-information')
       return <WorkspaceHelp view={id} scope={scope} online={online} shortcuts={shortcuts} />
@@ -307,9 +319,15 @@ export default function Workspace(props: WorkspaceProps) {
       <DesktopUpdates hasUnsaved={hasUnsaved} version={updateVersion} /></article></section>
   }
 
-  return <div className="app-shell">
+  return <div className={`app-shell workspace-shell${sidebarCollapsed ? ' shell-collapsed' : ''}`}>
     <a className="skip-link" href="#workspace-content">Skip to workspace</a>
-    <Header user={user} scope={scope} dark={dark} online={online} offlineOnly={offlineOnly} active={tabs.active} menus={menus} hoverNavigation={hoverNavigation} openTab={selectMenu} toggleTheme={toggleTheme}
+    <Sidebar user={user} scope={scope} online={online} active={tabs.active} menus={menus}
+      collapsed={sidebarCollapsed} drawerOpen={drawerOpen}
+      toggleCollapsed={() => setSidebarCollapsed((value) => !value)}
+      closeDrawer={() => setDrawerOpen(false)} openTab={selectMenu} />
+    <div className="shell-main">
+    <Header user={user} scope={scope} dark={dark} online={online} offlineOnly={offlineOnly} active={tabs.active} toggleTheme={toggleTheme}
+      openMenu={() => setDrawerOpen(true)}
       openSearch={offlineOnly ? undefined : () => setSearchOpen(true)}
       setBusiness={(id) => { if (id !== business.id) guarded(() => setBusiness(id)) }}
       setBranch={(id) => { if (id !== branch.id) guarded(() => setBranch(id)) }}
@@ -317,13 +335,6 @@ export default function Workspace(props: WorkspaceProps) {
       startOnboarding={startOnboarding ? () => guarded(startOnboarding) : undefined}
       openPlatform={user.platformAdministrator && online && !offlineOnly ? () => guarded(() => navigate('/admin')) : undefined}
       signOut={() => guarded(signOut)} />
-    <div className="quickbar" aria-label="Quick actions">
-      <span className="quickbar-label"><Command size={14} /> Quick access</span>
-      {menuLeaves(availableMenus(quickActions, access)).map((action) => {
-        const Icon = action.icon
-        return <button className={`quick-action ${action.tab === 'sale-new' ? 'quick-primary' : ''}`} key={action.label} type="button" onClick={() => { if (action.tab) openTab(action.tab) }}><Icon size={15} />{action.label}</button>
-      })}
-    </div>
     <div className="workspace-tabbar">
       <div className="workspace-tabs" role="tablist" aria-label="Open workspace tabs" onKeyDown={(event) => {
         const active = tabs.open.findIndex((tab) => tab.id === tabs.active)
@@ -367,6 +378,7 @@ export default function Workspace(props: WorkspaceProps) {
       {saleSync.lastAcceptedAt && <span className="status-last-sync">Last sale sync {businessDate(new Date(saleSync.lastAcceptedAt).toISOString(), business.timeZone)}</span>}
       <span className="status-version">v{version}</span>
     </footer>
+    </div>
     {canWriteSales && queueOpen && <SaleQueue onClose={() => setQueueOpen(false)} timeZone={business.timeZone} online={online}
       onReceipt={canReadSales ? (id) => { setQueueOpen(false); setSyncReceiptId(id) } : undefined} />}
     {canReadSales && syncReceiptId && <Suspense fallback={null}>

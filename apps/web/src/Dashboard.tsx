@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Activity, ArrowRight, CalendarDays, CircleDollarSign, LayoutDashboard, Package, ReceiptText, RefreshCw, TriangleAlert, TrendingUp } from 'lucide-react'
+import { Activity, ArrowRight, CalendarDays, CircleDollarSign, LayoutDashboard, Package, ReceiptText, RefreshCw, ShoppingCart, TriangleAlert, TrendingUp, Users, Zap } from 'lucide-react'
 import { businessDate, calendarDay, endpoint, money, quantity, request } from './api'
 import type { DashboardData, WorkspaceScope } from './api'
 import { Empty, ErrorNotice, Skeleton, Status } from './ui'
@@ -13,9 +13,10 @@ type Props = {
   canSales: boolean
   openProducts: () => void
   openSales: () => void
+  quickActions?: Array<{ id: string; label: string; hint: string; onClick: () => void }>
 }
 
-export default function Dashboard({ token, scope, canProducts, canSales, openProducts, openSales }: Props) {
+export default function Dashboard({ token, scope, canProducts, canSales, openProducts, openSales, quickActions = [] }: Props) {
   const [days, setDays] = useState(7)
   const chartId = useId()
   const { business, branch } = scope
@@ -50,6 +51,16 @@ export default function Dashboard({ token, scope, canProducts, canSales, openPro
         <button className="button" type="button" onClick={() => void dashboard.refetch()} disabled={dashboard.isFetching}><RefreshCw size={15} /> Refresh</button>
       </div>
     </div>
+    {!!quickActions.length && <div className="quick-tiles">
+      {quickActions.map((action) => {
+        const Icon = action.id === 'quick-sale' ? Zap : action.id === 'sale-new' ? ShoppingCart
+          : action.id === 'customer-new' ? Users : action.id === 'products' ? Package : ReceiptText
+        return <button className="quick-tile" key={action.id} type="button" onClick={action.onClick}>
+          <span className="metric-icon tint-indigo"><Icon size={18} /></span>
+          <span>{action.label}<small>{action.hint}</small></span>
+        </button>
+      })}
+    </div>}
     {dashboard.isPending && <div className="kpi-grid">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="kpi-skeleton" />)}</div>}
     {dashboard.isError && <ErrorNotice error={dashboard.error} retry={() => void dashboard.refetch()} />}
     {data && <>
