@@ -10,6 +10,7 @@ import { archiveQuery, catalogEntry, catalogEntryUpdate, catalogKind, catalogUni
 import { CustomerService } from './customers.js';
 import { DashboardService } from './dashboard.js';
 import { ApiError, parse } from './errors.js';
+import { ProductImportService, productImportConfirm, productImportPreview } from './product-import.js';
 import { ProductService } from './products.js';
 import { SalesService } from './sales.js';
 import { InventoryService } from './stock.js';
@@ -103,7 +104,10 @@ export class DashboardController {
 @ApiParam({ name: 'businessId', type: String, format: 'uuid' })
 @Controller('businesses/:businessId')
 export class ProductController {
-  constructor(@Inject(ProductService) private readonly products: ProductService) {}
+  constructor(
+    @Inject(ProductService) private readonly products: ProductService,
+    @Inject(ProductImportService) private readonly productImport: ProductImportService,
+  ) {}
 
   @Get('catalog')
   @ApiOperation({ summary: 'List product categories, brands and units' })
@@ -158,6 +162,20 @@ export class ProductController {
   async exportProducts(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Query() query: unknown) {
     const { status } = parse(productExportQuery, query);
     return { data: await this.products.exportProducts(identity, parse(id, businessId), status) };
+  }
+
+  @Post('products/import/preview')
+  @ApiOperation({ summary: 'Validate bulk product import rows without writing' })
+  @describeBody(productImportPreview)
+  async previewImport(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Body() body: unknown) {
+    return { data: await this.productImport.preview(identity, parse(id, businessId), parse(productImportPreview, body)) };
+  }
+
+  @Post('products/import')
+  @ApiOperation({ summary: 'Import products with opening stock in one transaction' })
+  @describeBody(productImportConfirm)
+  async confirmImport(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Body() body: unknown) {
+    return { data: await this.productImport.confirm(identity, parse(id, businessId), parse(productImportConfirm, body)) };
   }
 
   @Get('products/:productId')
