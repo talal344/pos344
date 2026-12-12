@@ -804,3 +804,9 @@ See [ROADMAP.md](ROADMAP.md) for phase gates.
 - `DATABASE_CA_CERT` handling is hardened against hosting-dashboard formatting: `normalizeCaCert` accepts the PEM as-is, with escaped `\n` newlines, or base64-encoded (the migrator accepts the same forms), covered by a unit test. The health endpoint now logs the underlying database error server-side while keeping the client response generic, so a misconfigured connection is diagnosable from platform logs.
 - Verification: database and API builds, lint and tests passed (database 3 pass/1 integration skip, API 28 pass).
 - **Remaining work.** Redeploy the API with the base64 form of `DATABASE_CA_CERT` and re-check `/api/health`; then Supabase Auth URLs and the smoke-test checklist. Talal should still reset the Supabase database password shared during provisioning.
+
+## Retail v1 Tier 1: live smoke test findings - 2026-12-12
+
+- First live smoke test on the deployed app (Talal's business "Talal Super Mart"): sign-in, onboarding and product creation work; opening-stock receipt, stock adjustment and expense recording return HTTP 500, so no sale could be rung yet. Reads and catalog writes are healthy; the failing writes all post through database functions (journal/movement posting).
+- `ApiExceptionFilter` logged only the exception name, which for PostgreSQL errors is the literal string `error`, hiding the cause. It now logs the message plus pg `code`/`detail`/`constraint`/`table`/`routine` and the stack server-side; client responses stay generic.
+- **Remaining work.** Redeploy, reproduce one failing write, read the real pg error from logs, fix the root cause, and finish the smoke test (stock → sale → expense → dashboard).
