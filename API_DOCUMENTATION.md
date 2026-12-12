@@ -39,6 +39,8 @@ Successful operations return `{ "data": … }`. Errors return `{ "error": { "cod
 | GET | `/businesses/{businessId}/products` | `products.read` | Search and paginate the catalog. |
 | GET | `/businesses/{businessId}/products/export` | `products.read` | Export a snapshot of product name, SKU, barcode, retail price and status. |
 | POST | `/businesses/{businessId}/products` | `products.write` | Create a product. |
+| POST | `/businesses/{businessId}/products/import/preview` | `products.write` | Validate bulk import rows without writing. |
+| POST | `/businesses/{businessId}/products/import` | `products.write` | Import products with opening stock in one transaction. |
 | GET | `/businesses/{businessId}/products/{productId}` | `products.read` | Read a product. |
 | PATCH | `/businesses/{businessId}/products/{productId}` | `products.write` | Apply partial changes using the current record version. |
 | DELETE | `/businesses/{businessId}/products/{productId}?version=1` | `products.write` | Archive a product and return the updated record. |
@@ -71,7 +73,7 @@ Members contain `{userId,name,email,roleId,roleName,status,isSelf,createdAt}`. `
 
 `GET /products` accepts `q`, `page`, `limit`, `status` (`active`, `archived`, or `all`), `warehouseId`, and `categoryId`. The default is page 1, 20 items, and active products. It returns `{items,total,page,limit}`. Product records contain `id`, `name`, `sku`, `barcode`, `description`, `categoryId`, `brandId`, `unitId`, `price`, `cost`, `stock`, `reorderLevel`, `status`, `version`, `createdAt` and `updatedAt`. Writes accept `name`, `sku`, nullable `barcode`, nullable `description`, nullable catalog reference IDs, `price`, `cost`, and `reorderLevel`. `PATCH` requires `version`. Product stock changes through inventory transactions. Clear the product’s remaining stock before archiving it. Product `cost` is `null` for roles without `products.cost`.
 
-With `warehouseId`, `stock=low` selects positive physical balances at or below the reorder level. `stock=empty` selects products with zero physical stock in that warehouse. The export endpoint accepts the product `status` filter and returns up to 10,000 rows. Larger result sets return `409 PRODUCT_EXPORT_LIMIT`. The export fields omit purchase cost.
+With `warehouseId`, `stock=low` selects positive physical balances at or below the reorder level. `stock=empty` selects products with zero physical stock in that warehouse. The export endpoint accepts the product `status` filter and returns up to 10,000 rows. Larger result sets return `409 PRODUCT_EXPORT_LIMIT`. The export fields omit purchase cost. Bulk import accepts up to 1,000 raw CSV rows (`name`, `sku`, `barcode`, `retailPrice`, `cost`, `openingStock`, `category`, `brand`, `unit`, `status`) plus a `warehouseId`; preview returns per-row `ready`/`skip`/`error` results with CSV line numbers and writes nothing. Confirm re-validates and imports in one transaction: category, brand and unit names auto-create, duplicate SKUs are skipped and reported (never overwritten), duplicate barcodes are row errors, and opening stock posts through the opening-stock receipt path into the selected warehouse. Setting cost requires `products.cost`; receiving opening stock requires `inventory.write`.
 
 ## Apparel catalog
 

@@ -56,6 +56,43 @@ async function getReceipt(client: PoolClient, businessId: string, clientId: stri
   return row;
 }
 
+// Posts one opening-stock receipt inside the caller's transaction: balance,
+// movement, balanced journal (inventory asset against opening equity) and
+// audit. Shared by the single-receipt endpoint and bulk product import so
+// both value stock identically. The caller owns permission checks, product
+// locking and idempotency.
+export async function postOpeningStockReceipt(client: PoolClient, input: {
+  businessId: string; actorId: string; warehouseId: string; productId: string;
+  quantity: string; clientId: string; hash: string;
+}): Promise<{ id: string; stock: string }> {
+  const units = decimalToInteger(input.quantity, 3);
+  const { rows: [product] } = await client.query<{ cost: string; status: string }>(`
+    SELECT cost_price_minor AS cost, status FROM products WHERE business_id = $1 AND id = $2
+  `, [input.businessId, input.productId]);
+  if (!product) missing('Product not found.');
+  if (product.status !== 'active') conflict('ARCHIVED_PRODUCT', 'Archived products cannot receive stock.');
+  const value = roundPositiveQuotient(BigInt(product.cost) * units, 1000n);
+  const { rows: [balance] } = await client.query<{ stock: string }>(`
+    INSERT INTO inventory_balances (business_id, warehouse_id, product_id, quantity, value_minor)
+    VALUES ($1, $2, $3, $4, $5)
+    ON CONFLICT (business_id, warehouse_id, product_id) DO UPDATE SET quantity = inventory_balances.quantity + EXCLUDED.quantity,
+      value_minor = inventory_balances.value_minor + EXCLUDED.value_minor, updated_at = now()
+    RETURNING quantity::text AS stock
+  `, [input.businessId, input.warehouseId, input.productId, input.quantity, value.toString()]);
+  const { rows: [movement] } = await client.query<{ id: string }>(`
+    INSERT INTO inventory_movements (business_id, warehouse_id, product_id, movement_type, quantity_delta, unit_cost_minor,
+      value_delta_minor, client_id, payload_hash, created_by)
+    VALUES ($1, $2, $3, 'receipt', $4, $5, $6, $7, $8, $9) RETURNING id
+  `, [input.businessId, input.warehouseId, input.productId, input.quantity, product.cost, value.toString(),
+    input.clientId, input.hash, input.actorId]);
+  if (!movement || !balance) throw new Error('Receiving stock did not return a movement and balance.');
+  if (value > 0n) await postJournal(client, { businessId: input.businessId, actorId: input.actorId, movementId: movement.id, description: 'Opening stock receipt' }, [
+    { code: '1200', debit: value, credit: 0n }, { code: '3000', debit: 0n, credit: value },
+  ]);
+  await audit(client, { businessId: input.businessId, actorId: input.actorId, action: 'receive', entityType: 'inventory_movement', entityId: movement.id });
+  return { id: movement.id, stock: balance.stock };
+}
+
 @Injectable()
 export class InventoryService {
   constructor(@Inject(WorkspaceService) private readonly workspace: WorkspaceService) {}
@@ -75,30 +112,10 @@ export class InventoryService {
       }
       await assertLocation(client, businessId, 'warehouses', warehouseId);
       await lockTransactionKey(client, businessId, 'product', productId);
-      const { rows: [product] } = await client.query<{ cost: string; status: string }>(`
-        SELECT cost_price_minor AS cost, status FROM products WHERE business_id = $1 AND id = $2
-      `, [businessId, productId]);
-      if (!product) missing('Product not found.');
-      if (product.status !== 'active') conflict('ARCHIVED_PRODUCT', 'Archived products cannot receive stock.');
-      const value = roundPositiveQuotient(BigInt(product.cost) * units, 1000n);
-      const { rows: [balance] } = await client.query<{ stock: string }>(`
-        INSERT INTO inventory_balances (business_id, warehouse_id, product_id, quantity, value_minor)
-        VALUES ($1, $2, $3, $4, $5)
-        ON CONFLICT (business_id, warehouse_id, product_id) DO UPDATE SET quantity = inventory_balances.quantity + EXCLUDED.quantity,
-          value_minor = inventory_balances.value_minor + EXCLUDED.value_minor, updated_at = now()
-        RETURNING quantity::text AS stock
-      `, [businessId, warehouseId, productId, quantity, value.toString()]);
-      const { rows: [movement] } = await client.query<{ id: string }>(`
-        INSERT INTO inventory_movements (business_id, warehouse_id, product_id, movement_type, quantity_delta, unit_cost_minor,
-          value_delta_minor, client_id, payload_hash, created_by)
-        VALUES ($1, $2, $3, 'receipt', $4, $5, $6, $7, $8, $9) RETURNING id
-      `, [businessId, warehouseId, productId, quantity, product.cost, value.toString(), input.clientId, hash, identity.id]);
-      if (!movement || !balance) throw new Error('Receiving stock did not return a movement and balance.');
-      if (value > 0n) await postJournal(client, { businessId, actorId: identity.id, movementId: movement.id, description: 'Opening stock receipt' }, [
-        { code: '1200', debit: value, credit: 0n }, { code: '3000', debit: 0n, credit: value },
-      ]);
-      await audit(client, { businessId, actorId: identity.id, action: 'receive', entityType: 'inventory_movement', entityId: movement.id });
-      return { id: movement.id, productId, warehouseId, quantity, stock: balance.stock };
+      const posted = await postOpeningStockReceipt(client, {
+        businessId, actorId: identity.id, warehouseId, productId, quantity, clientId: input.clientId, hash,
+      });
+      return { id: posted.id, productId, warehouseId, quantity, stock: posted.stock };
     });
   }
 }
