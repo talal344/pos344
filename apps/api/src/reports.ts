@@ -24,14 +24,14 @@ const transactionEvents = `
     FROM businesses WHERE id = $1
   ), events AS (
     SELECT s.id, s.id AS sale_id, s.branch_id, s.created_at, s.number, s.currency, 'sale'::text AS kind,
-      s.total_minor, s.tax_minor, s.discount_minor, p.time_zone
+      s.total_minor, s.tax_minor, s.discount_minor + s.promotion_discount_minor AS discount_minor, p.time_zone
     FROM sales s CROSS JOIN period p
     WHERE s.business_id = $1 AND ($4::uuid IS NULL OR s.branch_id = $4)
       AND s.created_at >= p.start_at AND s.created_at < p.end_at
     UNION ALL
     SELECT r.id, s.id, s.branch_id, r.created_at, s.number, s.currency, 'return',
       -COALESCE(r.total_minor,s.total_minor), -COALESCE(r.tax_minor,s.tax_minor),
-      -COALESCE(r.discount_minor,s.discount_minor), p.time_zone
+      -COALESCE(r.discount_minor,s.discount_minor + s.promotion_discount_minor), p.time_zone
     FROM sale_returns r JOIN sales s ON (s.business_id,s.id) = (r.business_id,r.sale_id) CROSS JOIN period p
     WHERE r.business_id = $1 AND ($4::uuid IS NULL OR s.branch_id = $4)
       AND r.created_at >= p.start_at AND r.created_at < p.end_at
@@ -403,6 +403,66 @@ export class ReportsController {
         ORDER BY sum(e.total_minor) DESC, label
       `, [business, query.from, query.through, query.branchId ?? null]);
       return { data: { ...query, ...summarizeEventRows(rows) } };
+    });
+  }
+
+  @Get('discounts')
+  @ApiOperation({ summary: 'Summarize manual and promotion discounts, net of returns' })
+  discountReport(@CurrentIdentity() user: Identity, @Param('businessId') target: string, @Query() input: unknown) {
+    const business = parse(id, target);
+    const query = parse(breakdownQuery, input);
+    return this.workspace.inBusiness(user, business, 'sales.read', async (client) => {
+      if (query.branchId) await assertLocation(client, business, 'branches', query.branchId);
+      // Sales and returns are dated in the business time zone like the other
+      // sales reports. Per-promotion rows are gross for the period (returns
+      // prorate manual and promotion discounts together, so only the combined
+      // return discount can be netted exactly, in the totals).
+      const period = `
+        WITH period AS (
+          SELECT time_zone, ($2::date::timestamp AT TIME ZONE time_zone) AS start_at,
+            (($3::date + 1)::timestamp AT TIME ZONE time_zone) AS end_at
+          FROM businesses WHERE id = $1
+        )`;
+      const { rows: [totals] } = await client.query<{
+        saleCount: number; manualMinor: string; promotionMinor: string; returnDiscountMinor: string;
+      }>(`
+        ${period}
+        SELECT
+          (SELECT count(*)::int FROM sales s CROSS JOIN period p
+            WHERE s.business_id = $1 AND ($4::uuid IS NULL OR s.branch_id = $4)
+              AND s.created_at >= p.start_at AND s.created_at < p.end_at
+              AND s.discount_minor + s.promotion_discount_minor > 0) AS "saleCount",
+          (SELECT coalesce(sum(s.discount_minor), 0)::text FROM sales s CROSS JOIN period p
+            WHERE s.business_id = $1 AND ($4::uuid IS NULL OR s.branch_id = $4)
+              AND s.created_at >= p.start_at AND s.created_at < p.end_at) AS "manualMinor",
+          (SELECT coalesce(sum(s.promotion_discount_minor), 0)::text FROM sales s CROSS JOIN period p
+            WHERE s.business_id = $1 AND ($4::uuid IS NULL OR s.branch_id = $4)
+              AND s.created_at >= p.start_at AND s.created_at < p.end_at) AS "promotionMinor",
+          (SELECT coalesce(sum(COALESCE(r.discount_minor, s.discount_minor + s.promotion_discount_minor)), 0)::text
+            FROM sale_returns r JOIN sales s ON (s.business_id, s.id) = (r.business_id, r.sale_id)
+            CROSS JOIN period p
+            WHERE r.business_id = $1 AND ($4::uuid IS NULL OR s.branch_id = $4)
+              AND r.created_at >= p.start_at AND r.created_at < p.end_at) AS "returnDiscountMinor"
+      `, [business, query.from, query.through, query.branchId ?? null]);
+      const { rows } = await client.query<{ promotionId: string; name: string; saleCount: number; discountMinor: string }>(`
+        ${period}
+        SELECT sp.promotion_id AS "promotionId", sp.promotion_name AS name,
+          count(*)::int AS "saleCount", sum(sp.discount_minor)::text AS "discountMinor"
+        FROM sale_promotions sp JOIN sales s ON (s.business_id, s.id) = (sp.business_id, sp.sale_id)
+        CROSS JOIN period p
+        WHERE sp.business_id = $1 AND ($4::uuid IS NULL OR s.branch_id = $4)
+          AND s.created_at >= p.start_at AND s.created_at < p.end_at
+        GROUP BY sp.promotion_id, sp.promotion_name
+        ORDER BY sum(sp.discount_minor) DESC, sp.promotion_name
+      `, [business, query.from, query.through, query.branchId ?? null]);
+      const manual = BigInt(totals?.manualMinor ?? '0');
+      const promotion = BigInt(totals?.promotionMinor ?? '0');
+      const returned = BigInt(totals?.returnDiscountMinor ?? '0');
+      return { data: { ...query,
+        items: rows.map(({ discountMinor, ...row }) => ({ ...row, discount: amountFromMinor(discountMinor) })),
+        totals: { saleCount: totals?.saleCount ?? 0, manualDiscount: amountFromMinor(manual),
+          promotionDiscount: amountFromMinor(promotion), returnDiscount: amountFromMinor(returned),
+          netDiscount: amountFromMinor(manual + promotion - returned) } } };
     });
   }
 

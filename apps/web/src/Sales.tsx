@@ -9,6 +9,7 @@ import { ReceiptEmail } from './ReceiptEmail'
 import { Empty, ErrorNotice, Field, Modal, PrintButton, Skeleton, Status } from './ui'
 import type { CheckoutProduct } from './offline'
 import { hasAndroidScanner, scanAndroidBarcode } from './android'
+import { pricePromotions, type ActivePromotion } from './promotions'
 
 type Props = { token: string; scope: WorkspaceScope }
 type CartLine = { product: CheckoutProduct; quantity: string }
@@ -18,10 +19,13 @@ type HeldSummary = {
   label: string | null; discount: string; createdAt: string; itemCount: number; totalQuantity: string
 }
 type HeldDetail = HeldSummary & {
-  items: { productId: string; name: string; sku: string; barcode: string | null; price: string
+  items: { productId: string; name: string; sku: string; barcode: string | null; categoryId: string | null; price: string
     quantity: string; stock: string; sellableStock: string; status: string }[]
 }
 type ResumedCart = { heldId: string; label: string | null; items: CartLine[]; customer: Customer | null; discount: string }
+export type QuotationCart = {
+  quotationId: string; number: string; items: CartLine[]; customer: Customer; discount: string
+}
 type SplitMethod = Exclude<PaymentMethod, 'on_account'>
 type PaymentDraft = { id: string; method: SplitMethod; amount: string; reference: string }
 const quantityPattern = /^\d{1,9}(\.\d{1,3})?$/
@@ -52,22 +56,25 @@ function paymentDetails(method: PaymentMethod, amount: string, reference: string
   return method === 'cash' || method === 'on_account' ? { method, amount } : { method, amount, reference: reference.trim() }
 }
 
-export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onReceiptClose, resumedCart, onResumedDone }: Props & {
+export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onReceiptClose, resumedCart, onResumedDone, quotationCart }: Props & {
   online: boolean; onDirty: (dirty: boolean) => void; heldOrder?: HeldOrder; onReceiptClose?: () => void
-  resumedCart?: ResumedCart; onResumedDone?: () => void
+  resumedCart?: ResumedCart; onResumedDone?: () => void; quotationCart?: QuotationCart
 }) {
   const { business, branch, warehouse } = scope
   const client = useQueryClient()
   const [query, setQuery] = useState('')
   const [scanning, setScanning] = useState(false)
   const [scanError, setScanError] = useState('')
-  const [cart, setCart] = useState<CartLine[]>(() => heldOrder?.items ?? resumedCart?.items ?? [])
-  const [customer, setCustomer] = useState<Customer | null>(() => resumedCart?.customer ?? null)
+  const [cart, setCart] = useState<CartLine[]>(() => heldOrder?.items ?? quotationCart?.items ?? resumedCart?.items ?? [])
+  const [customer, setCustomer] = useState<Customer | null>(() => quotationCart?.customer ?? resumedCart?.customer ?? null)
   const [chooseCustomer, setChooseCustomer] = useState(false)
   const [method, setMethod] = useState<PaymentMethod | 'split'>('cash')
   const [reference, setReference] = useState('')
   const [split, setSplit] = useState<PaymentDraft[]>([])
-  const [discountInput, setDiscountInput] = useState(() => resumedCart && resumedCart.discount !== '0.00' ? resumedCart.discount : '')
+  const [discountInput, setDiscountInput] = useState(() => {
+    const quoted = quotationCart?.discount ?? resumedCart?.discount
+    return quoted && quoted !== '0.00' ? quoted : ''
+  })
   const [holdLabel, setHoldLabel] = useState<string | null>(null)
   const [holding, setHolding] = useState(false)
   const [quotedTaxRate, setQuotedTaxRate] = useState(business.taxRateBps)
@@ -77,11 +84,21 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
   const [error, setError] = useState<unknown>(null)
   const command = useRef({ key: '', id: '' })
   const { submit, refreshViews, offlineGrant, entries } = useSaleSync()
+  // A converting quotation is locked to its quoted lines, customer, and
+  // discount; only the payment is chosen here.
+  const locked = !!heldOrder || !!quotationCart
   const search = query.trim()
   const products = useQuery({
     queryKey: ['sale-products', business.id, warehouse.id, search],
     queryFn: ({ signal }) => request<Page<Product>>(token, endpoint(business.id, 'products', { q: search, warehouseId: warehouse.id, limit: 24, status: 'active', forCheckout: 'true' }), { signal }),
-    enabled: online && !heldOrder,
+    enabled: online && !locked,
+  })
+  const activePromotions = useQuery({
+    queryKey: ['active-promotions', business.id],
+    queryFn: ({ signal }) => request<{ items: ActivePromotion[] }>(token,
+      endpoint(business.id, 'promotions/active'), { signal }),
+    enabled: online,
+    staleTime: 30_000,
   })
   const offlineCatalog = !online && offlineGrant?.warehouseId === warehouse.id ? offlineGrant.catalog : undefined
   const queryTerm = search.toLowerCase()
@@ -143,7 +160,18 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
   const discount = canDiscount && discountInput !== '' && validDiscountAmount ? units(discountInput, 2) : 0n
   const discountError = !validDiscountAmount ? 'Enter an amount with up to two decimal places.' :
     discount > 0n && discount >= subtotal ? 'The discount must be smaller than the subtotal.' : undefined
-  const revenue = subtotal - discount
+  // Promotions never stack on a quotation conversion.
+  const promotion = quotationCart
+    ? { totalMinor: 0n, applied: [] as Array<{ promotionId: string; name: string; discountMinor: bigint }> }
+    : pricePromotions(
+      cart.filter((line) => quantityPattern.test(line.quantity)).map((line) => ({
+        productId: line.product.id, categoryId: line.product.categoryId ?? null,
+        quantityMilli: units(line.quantity, 3), unitPriceMinor: units(line.product.price, 2),
+        totalMinor: cents(line),
+      })),
+      activePromotions.data?.items ?? [],
+      { manualDiscountMinor: discount, now: new Date() })
+  const revenue = subtotal - discount - promotion.totalMinor
   const taxRate = cart.length ? quotedTaxRate : business.taxRateBps
   const tax = revenue > 0n ? (revenue * BigInt(taxRate) + 5000n) / 10_000n : 0n
   const total = revenue + tax
@@ -167,14 +195,17 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
     amountPattern.test(row.amount) && units(row.amount, 2) > 0n &&
     (row.method === 'cash' || referencePattern.test(row.reference.trim())))
   const validPayment = method === 'split' ? validSplit : method === 'on_account' ? canChargeAccount && customer !== null : validReference
-  const checkoutRestriction = heldOrder && !online ? 'Reconnect to complete table checkout.' : business.checkoutAccess && (business.checkoutAccess.state !== 'active'
+  const checkoutRestriction = quotationCart && !online ? 'Reconnect to convert this quotation.'
+    : quotationCart && discountInput !== '' && !canDiscount
+      ? 'This quotation carries a discount your role cannot apply. Ask a manager to convert it.'
+      : heldOrder && !online ? 'Reconnect to complete table checkout.' : business.checkoutAccess && (business.checkoutAccess.state !== 'active'
     ? `Checkout is ${business.checkoutAccess.state}. Contact your platform administrator.`
     : !online && !business.checkoutAccess.offline ? 'This subscription requires a connection to complete checkout.' : '')
   const canSubmit = !checkoutRestriction && !pending && total > 0n && !hasInvalidLine && !discountError && !staleRate && !unsupportedTotal &&
     (!external || (online && validPayment))
 
   async function checkout() {
-    if (!canSubmit || ((external || heldOrder) && !navigator.onLine)) return
+    if (!canSubmit || ((external || locked) && !navigator.onLine)) return
     setPending(true)
     setError(null)
     setMessage(null)
@@ -186,8 +217,10 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
       warehouseId: warehouse.id,
       ...(customer ? { customerId: customer.id } : {}),
       ...(discount > 0n ? { discount: decimal(discount) } : {}),
+      ...(promotion.totalMinor > 0n ? { promotionDiscount: decimal(promotion.totalMinor) } : {}),
       ...(taxRate > 0 ? { taxRateBps: taxRate } : {}),
       ...(heldOrder ? { restaurantOrder: { id: heldOrder.id, version: heldOrder.version } } : {}),
+      ...(quotationCart ? { quotationId: quotationCart.quotationId } : {}),
       items: cart.map((line) => ({ productId: line.product.id, quantity: line.quantity, unitPrice: line.product.price })),
       ...payment,
     }
@@ -195,7 +228,7 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
     if (command.current.key !== key) command.current = { key, id: crypto.randomUUID() }
     try {
       const sale = { ...body, clientId: command.current.id }
-      const result = heldOrder
+      const result = locked
         ? { kind: 'accepted' as const, receipt: await request<SaleDetail>(token, endpoint(business.id, 'sales'), {
           method: 'POST', body: JSON.stringify(sale), signal: AbortSignal.timeout(15_000),
         }) }
@@ -203,6 +236,10 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
       if (heldOrder) {
         refreshViews()
         void client.invalidateQueries({ queryKey: ['restaurant-tables', business.id] })
+      }
+      if (quotationCart) {
+        refreshViews()
+        void client.invalidateQueries({ queryKey: ['quotations', business.id] })
       }
       if (resumedCart && result.kind !== 'review') {
         try {
@@ -229,8 +266,14 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
       setDiscountInput('')
       command.current = { key: '', id: '' }
     } catch (caught) {
-      if (heldOrder && caught instanceof ApiError && caught.code === 'TAX_RATE_CHANGED') {
+      if (caught instanceof ApiError && caught.code === 'PROMOTION_CHANGED') {
+        void client.invalidateQueries({ queryKey: ['active-promotions', business.id] })
+      }
+      if (locked && caught instanceof ApiError && caught.code === 'TAX_RATE_CHANGED') {
         void client.invalidateQueries({ queryKey: ['profile'] })
+      }
+      if (quotationCart && caught instanceof ApiError && caught.code.startsWith('QUOTATION_')) {
+        void client.invalidateQueries({ queryKey: ['quotations', business.id] })
       }
       setError(caught)
     } finally {
@@ -269,11 +312,11 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
   }
 
   return <section className="page">
-    <div className="page-heading"><div><p className="breadcrumb"><ShoppingCart size={14} /> Sales <span>/</span> Point of sale</p><h1>{heldOrder ? `Checkout · ${heldOrder.tableName}` : resumedCart ? `Resumed sale${resumedCart.label ? ` · ${resumedCart.label}` : ''}` : 'New POS sale'}</h1><p className="page-subtitle">{branch.name}<span className="light-dot" />{warehouse.name}</p></div></div>
+    <div className="page-heading"><div><p className="breadcrumb"><ShoppingCart size={14} /> Sales <span>/</span> Point of sale</p><h1>{heldOrder ? `Checkout · ${heldOrder.tableName}` : quotationCart ? `Convert quotation · ${quotationCart.number}` : resumedCart ? `Resumed sale${resumedCart.label ? ` · ${resumedCart.label}` : ''}` : 'New POS sale'}</h1><p className="page-subtitle">{branch.name}<span className="light-dot" />{warehouse.name}</p></div></div>
     {checkoutRestriction && <p className="notice notice-error" role="status">{checkoutRestriction}</p>}
     {message && <div className={`notice ${message.review ? 'notice-error' : 'notice-success'}`} role="status">{message.text}</div>}
-    <div className={heldOrder ? undefined : 'checkout-grid'}>
-      {!heldOrder && <article className="card checkout-products">
+    <div className={locked ? undefined : 'checkout-grid'}>
+      {!locked && <article className="card checkout-products">
         <div className="card-heading"><div><h2>Product catalog</h2><p>Search, scan, or select an item to add it.</p></div></div>
         <div className="table-toolbar"><form className="checkout-search-form" onSubmit={(event) => {
           event.preventDefault()
@@ -299,29 +342,34 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
         <div className="card-heading"><div className="heading-with-icon"><span className="metric-icon tint-indigo"><ShoppingCart size={17} /></span><div><h2>Sale cart</h2><p>{cart.length} {cart.length === 1 ? 'product' : 'products'}</p></div></div></div>
         <div className="checkout-customer">
           <div className="heading-with-icon"><UserRound size={16} /><strong>{customer?.name ?? 'Walk-in customer'}</strong></div>
-          {business.permissions.includes('customers.read') && <button className="button button-sm" type="button"
+          {!quotationCart && business.permissions.includes('customers.read') && <button className="button button-sm" type="button"
             disabled={pending} onClick={() => setChooseCustomer(true)}>{customer ? 'Change customer' : 'Select customer'}</button>}
         </div>
         {cart.length ? <ul className="cart-lines">{cart.map((line) => <li key={line.product.id}>
           <div><strong>{line.product.name}</strong><small>{money(line.product.price, business.currency)} each</small></div>
-          <label className="cart-quantity"><span className="sr-only">Quantity for {line.product.name}</span><input inputMode="decimal" disabled={pending} readOnly={!!heldOrder} value={line.quantity} onChange={(event) => {
+          <label className="cart-quantity"><span className="sr-only">Quantity for {line.product.name}</span><input inputMode="decimal" disabled={pending} readOnly={locked} value={line.quantity} onChange={(event) => {
             clearReferences()
             setCart((current) => current.map((row) => row.product.id === line.product.id ? { ...row, quantity: event.target.value } : row))
           }} /></label>
-          {!heldOrder && <button className="icon-button" type="button" disabled={pending} aria-label={`Remove ${line.product.name}`} onClick={() => {
+          {!locked && <button className="icon-button" type="button" disabled={pending} aria-label={`Remove ${line.product.name}`} onClick={() => {
             clearReferences()
             setCart((current) => current.filter((row) => row.product.id !== line.product.id))
           }}><Trash2 size={16} /></button>}
         </li>)}</ul> : <Empty title="Cart is empty" description="Add products from the catalog to start a sale." />}
         <div className="checkout-summary">
-          {hasInvalidLine && <p className="field-error">{heldOrder ? 'Some items are unavailable. Review stock or update the saved table order.' : 'Check available stock and use whole quantities for recipe items.'}</p>}
+          {hasInvalidLine && <p className="field-error">{quotationCart ? 'Some quoted items do not have enough stock in this warehouse. Receive stock or cancel the quotation.' : heldOrder ? 'Some items are unavailable. Review stock or update the saved table order.' : 'Check available stock and use whole quantities for recipe items.'}</p>}
+          {quotationCart && <p className="page-subtitle">Quoted prices are honored until the validity date. Promotions do not apply to this conversion; tax uses the current checkout rate.</p>}
           {unsupportedTotal && <p className="field-error">This sale exceeds the supported amount or 100 product lines.</p>}
           {error ? <ErrorNotice error={error} /> : null}
           <div><span>Subtotal</span><b>{money(decimal(subtotal), business.currency)}</b></div>
           {canDiscount && <Field label={`Discount (${business.currency})`} error={discountError}>
             <input value={discountInput} inputMode="decimal" maxLength={20} placeholder="0.00" disabled={pending}
+              readOnly={!!quotationCart}
               onChange={(event) => { setDiscountInput(event.target.value); clearReferences() }} />
           </Field>}
+          {promotion.applied.map((applied) => <div key={applied.promotionId}>
+            <span>Promotion · {applied.name}</span>
+            <b>{money(`-${decimal(applied.discountMinor)}`, business.currency)}</b></div>)}
           {taxRate > 0 && <div><span>Sales tax ({(taxRate / 100).toFixed(2)}%)</span><b>{money(decimal(tax), business.currency)}</b></div>}
           {staleRate && <>
             <p role="status">The checkout tax rate changed. Review the new total before recording payment.</p>
@@ -361,7 +409,7 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
             <CircleDollarSign size={17} />{pending ? 'Saving sale…' : method === 'split' ? 'Record split payment'
               : method === 'on_account' ? 'Charge customer account' : `Record ${paymentLabels[method].toLowerCase()} payment`}
           </button>
-          {!heldOrder && <button className="button" type="button"
+          {!locked && <button className="button" type="button"
             disabled={pending || holding || !online || cart.length === 0 || hasInvalidLine}
             title={online ? 'Park this cart and start a fresh sale' : 'Reconnect to hold a sale'}
             onClick={() => setHoldLabel(resumedCart?.label ?? '')}>
@@ -532,6 +580,7 @@ export function Receipt({ token, sale, scope, onClose, returnSale, partialReturn
         `${tag.kind === 'serial' ? 'Serial' : 'Batch'} ${tag.code}${tag.batch ? ` · Batch ${tag.batch}` : ''} · ${quantity(tag.quantity)}`)]),
     '', `Subtotal: ${money(sale.subtotal, currency)}`,
     ...(sale.discount === '0.00' ? [] : [`Discount: ${money(`-${sale.discount}`, currency)}`]),
+    ...(sale.promotions ?? []).map((promotion) => `Promotion · ${promotion.name}: ${money(`-${promotion.discount}`, currency)}`),
     ...(sale.taxRateBps === 0 ? [] : [`Sales tax (${sale.taxRateBps / 100}%): ${money(sale.tax, currency)}`]),
     `Total: ${money(sale.total, currency)}`,
     ...payments.map(({ method, amount, reference }) => `${paymentLabels[method]}: ${money(amount, currency)}${reference ? ` · Ref ${reference}` : ''}`),
@@ -553,6 +602,8 @@ export function Receipt({ token, sale, scope, onClose, returnSale, partialReturn
       <div className="receipt-totals">
         <div><span>Subtotal</span><span>{money(sale.subtotal, currency)}</span></div>
         {sale.discount !== '0.00' && <div><span>Discount</span><span>{money(`-${sale.discount}`, currency)}</span></div>}
+        {(sale.promotions ?? []).map((promotion) => <div key={promotion.promotionId}>
+          <span>Promotion · {promotion.name}</span><span>{money(`-${promotion.discount}`, currency)}</span></div>)}
         {sale.taxRateBps > 0 && <div><span>Sales tax ({(sale.taxRateBps / 100).toFixed(2)}%)</span><span>{money(sale.tax, currency)}</span></div>}
       </div>
       {!single && <div className="receipt-totals" aria-label="Payment breakdown">
@@ -680,7 +731,7 @@ export function HeldTransactions({ token, scope, online, onDirty }: Props & {
         items: detail.items.filter((item) => item.status === 'active').map((item) => ({
           quantity: item.quantity.replace(/\.?0+$/, ''),
           product: {
-            id: item.productId, name: item.name, sku: item.sku, barcode: item.barcode,
+            id: item.productId, name: item.name, sku: item.sku, barcode: item.barcode, categoryId: item.categoryId,
             price: item.price, stock: item.stock, sellableStock: item.sellableStock,
           },
         })),

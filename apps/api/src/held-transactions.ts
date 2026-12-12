@@ -117,10 +117,10 @@ export class HeldTransactionService {
       `, [businessId, heldId.toLowerCase()]);
       if (!held) missing('Held transaction not found.');
       const { rows: items } = await client.query<{
-        productId: string; name: string; sku: string; barcode: string | null;
+        productId: string; name: string; sku: string; barcode: string | null; categoryId: string | null;
         priceMinor: string; quantity: string; sellableStock: string; status: string;
       }>(`
-        SELECT p.id AS "productId", p.name, p.sku, p.barcode, p.sale_price_minor AS "priceMinor",
+        SELECT p.id AS "productId", p.name, p.sku, p.barcode, p.category_id AS "categoryId", p.sale_price_minor AS "priceMinor",
           i.quantity::text AS quantity, ${warehouseSellableStock} AS "sellableStock", p.status
         FROM held_transaction_items i
         JOIN products p ON (p.business_id, p.id) = (i.business_id, i.product_id)

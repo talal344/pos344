@@ -148,6 +148,8 @@ export type SalePayment =
 export type SaleDetail = Sale & {
   subtotal: string
   discount: string
+  promotionDiscount?: string
+  promotions?: Array<{ promotionId: string; name: string; discount: string }>
   tax: string
   taxRateBps: number
   items: Array<{ productId: string; name: string; sku: string; quantity: string; unitPrice: string; total: string }>
@@ -166,7 +168,9 @@ export type SaleWrite = {
   warehouseId: string
   customerId?: string
   discount?: string
+  promotionDiscount?: string
   taxRateBps?: number
+  quotationId?: string
   offline?: OfflineProof
   items: Array<{ productId: string; quantity: string; unitPrice: string }>
 } & SalePaymentInput

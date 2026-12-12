@@ -155,8 +155,16 @@ const saleFields = z.strictObject({
   warehouseId: id,
   customerId: id.optional(),
   discount: saleAmount.optional(),
+  // The promotion total previewed at checkout. The server recomputes it from
+  // the active offers and conflicts with PROMOTION_CHANGED on a mismatch, so
+  // a stale preview never charges a different amount than shown.
+  promotionDiscount: saleAmount.optional(),
   taxRateBps: taxRateBps.optional(),
   restaurantOrder: z.strictObject({ id, version: z.number().int().positive().max(2_147_483_647) }).optional(),
+  // Converting an accepted quotation: items, quoted prices, discount, and
+  // customer must match the quotation exactly; the server settles it to
+  // converted inside the sale transaction. Promotions do not apply.
+  quotationId: id.optional(),
   offline: z.strictObject({
     leaseId: id,
     signedAt: z.iso.datetime(),
@@ -183,6 +191,8 @@ export const saleCreate = z.union([
     return !payments.some(({ method }) => method === 'on_account') || (!!sale.customerId && payments.length === 1);
   }, 'Charge the entire sale to a selected customer account.')
   .refine((sale) => !sale.offline || !sale.restaurantOrder, 'Table orders require connected checkout.')
+  .refine((sale) => !sale.offline || !sale.quotationId, 'Quotation conversion requires connected checkout.')
+  .refine((sale) => !sale.quotationId || !sale.restaurantOrder, 'A sale cannot settle both a table order and a quotation.')
   .refine((sale) => !sale.offline || (!sale.customerId && 'payment' in sale && sale.payment.method === 'cash'),
     'Offline device checkout accepts a single walk-in cash payment.');
 

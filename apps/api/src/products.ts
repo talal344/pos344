@@ -43,8 +43,8 @@ function asProduct({ priceMinor, costMinor, sellableStock, recipeStock, ...row }
 
 export async function readOfflineCatalog(client: PoolClient, business: string, warehouse: string) {
   const cap = 20_000;
-  const { rows } = await client.query<Pick<ProductRow, 'id' | 'name' | 'sku' | 'barcode' | 'priceMinor' | 'sellableStock'>>(`
-    SELECT p.id, p.name, p.sku, p.barcode, p.sale_price_minor AS "priceMinor", ${warehouseSellableStock} AS "sellableStock"
+  const { rows } = await client.query<Pick<ProductRow, 'id' | 'name' | 'sku' | 'barcode' | 'categoryId' | 'priceMinor' | 'sellableStock'>>(`
+    SELECT p.id, p.name, p.sku, p.barcode, p.category_id AS "categoryId", p.sale_price_minor AS "priceMinor", ${warehouseSellableStock} AS "sellableStock"
     FROM products p WHERE p.business_id = $1 AND p.status = 'active'
       AND NOT EXISTS (SELECT 1 FROM restaurant_recipes r WHERE (r.business_id, r.product_id) = (p.business_id, p.id) AND r.active)
     ORDER BY p.name, p.id LIMIT $3

@@ -20,10 +20,11 @@ export function lineTotalMinor(line: QuickLine): bigint {
   return (line.quantityMilli * units(line.price, 2) + 500n) / 1000n
 }
 
-export function cartTotals(lines: QuickLine[], taxRateBps: number) {
+export function cartTotals(lines: QuickLine[], taxRateBps: number, promotionMinor = 0n) {
   const subtotal = lines.reduce((sum, line) => sum + lineTotalMinor(line), 0n)
-  const tax = subtotal > 0n ? (subtotal * BigInt(taxRateBps) + 5000n) / 10_000n : 0n
-  return { subtotal, tax, total: subtotal + tax }
+  const revenue = subtotal - promotionMinor
+  const tax = revenue > 0n ? (revenue * BigInt(taxRateBps) + 5000n) / 10_000n : 0n
+  return { subtotal, tax, total: revenue + tax }
 }
 
 /** Add one unit, capped at sellable stock. Returns the new quantity in milli-units. */
