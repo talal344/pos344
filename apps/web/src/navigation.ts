@@ -21,6 +21,7 @@ function target(label: string, icon: LucideIcon, permission?: Rules['permission'
 export const destinations = {
   dashboard: target('Dashboard', LayoutDashboard, 'dashboard.read', { shortcut: 'Alt+1' }),
   'sale-new': target('New POS Sale', ShoppingCart, 'sales.write', { shortcut: 'Alt+2', entitlement: 'checkout' }),
+  'held-transactions': target('Held Transactions', ReceiptText, 'sales.write', { onlineOnly: true }),
   products: target('Products', Package, 'products.read', { shortcut: 'Alt+3' }),
   'product-new': target('Add Product', CirclePlus, 'products.write', { shortcut: 'Alt+4' }),
   categories: target('Categories', Layers3, 'products.read'),
@@ -143,7 +144,7 @@ export const catalog: CatalogItem[] = [
     action('sale-new'), ...pending(ShoppingCart, 'Quick Sale'),
     group('Transactions', ReceiptText, [
       action('sales'), alias('sales', 'Sales Invoices'), ...pending(ReceiptText, 'Sales Orders', 'Quotations', 'Proforma Invoices', 'Delivery Notes'),
-      alias('customer-receivables', 'Credit Sales'), ...pending(ReceiptText, 'Held Transactions'),
+      alias('customer-receivables', 'Credit Sales'), action('held-transactions'),
       action('sale-returns', 'Sales Returns'), ...pending(ReceiptText, 'Refunds and Exchanges', 'Credit Notes'),
       action('serial-warranties'), action('warranty-claims'), action('restaurant-tables'), action('kitchen-board'), action('restaurant-recipes'),
     ]),

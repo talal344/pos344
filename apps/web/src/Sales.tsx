@@ -13,6 +13,15 @@ import { hasAndroidScanner, scanAndroidBarcode } from './android'
 type Props = { token: string; scope: WorkspaceScope }
 type CartLine = { product: CheckoutProduct; quantity: string }
 type HeldOrder = { id: string; version: number; tableName: string; items: CartLine[] }
+type HeldSummary = {
+  id: string; branchId: string; warehouseId: string; customerId: string | null; customerName: string | null
+  label: string | null; discount: string; createdAt: string; itemCount: number; totalQuantity: string
+}
+type HeldDetail = HeldSummary & {
+  items: { productId: string; name: string; sku: string; barcode: string | null; price: string
+    quantity: string; stock: string; sellableStock: string; status: string }[]
+}
+type ResumedCart = { heldId: string; label: string | null; items: CartLine[]; customer: Customer | null; discount: string }
 type SplitMethod = Exclude<PaymentMethod, 'on_account'>
 type PaymentDraft = { id: string; method: SplitMethod; amount: string; reference: string }
 const quantityPattern = /^\d{1,9}(\.\d{1,3})?$/
@@ -43,21 +52,24 @@ function paymentDetails(method: PaymentMethod, amount: string, reference: string
   return method === 'cash' || method === 'on_account' ? { method, amount } : { method, amount, reference: reference.trim() }
 }
 
-export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onReceiptClose }: Props & {
+export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onReceiptClose, resumedCart, onResumedDone }: Props & {
   online: boolean; onDirty: (dirty: boolean) => void; heldOrder?: HeldOrder; onReceiptClose?: () => void
+  resumedCart?: ResumedCart; onResumedDone?: () => void
 }) {
   const { business, branch, warehouse } = scope
   const client = useQueryClient()
   const [query, setQuery] = useState('')
   const [scanning, setScanning] = useState(false)
   const [scanError, setScanError] = useState('')
-  const [cart, setCart] = useState<CartLine[]>(() => heldOrder?.items ?? [])
-  const [customer, setCustomer] = useState<Customer | null>(null)
+  const [cart, setCart] = useState<CartLine[]>(() => heldOrder?.items ?? resumedCart?.items ?? [])
+  const [customer, setCustomer] = useState<Customer | null>(() => resumedCart?.customer ?? null)
   const [chooseCustomer, setChooseCustomer] = useState(false)
   const [method, setMethod] = useState<PaymentMethod | 'split'>('cash')
   const [reference, setReference] = useState('')
   const [split, setSplit] = useState<PaymentDraft[]>([])
-  const [discountInput, setDiscountInput] = useState('')
+  const [discountInput, setDiscountInput] = useState(() => resumedCart && resumedCart.discount !== '0.00' ? resumedCart.discount : '')
+  const [holdLabel, setHoldLabel] = useState<string | null>(null)
+  const [holding, setHolding] = useState(false)
   const [quotedTaxRate, setQuotedTaxRate] = useState(business.taxRateBps)
   const [pending, setPending] = useState(false)
   const [receipt, setReceipt] = useState<SaleDetail | null>(null)
@@ -192,6 +204,12 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
         refreshViews()
         void client.invalidateQueries({ queryKey: ['restaurant-tables', business.id] })
       }
+      if (resumedCart && result.kind !== 'review') {
+        try {
+          await request(token, endpoint(business.id, `held-transactions/${resumedCart.heldId}`), { method: 'DELETE' })
+          void client.invalidateQueries({ queryKey: ['held-transactions', business.id] })
+        } catch { /* The sale is recorded; a leftover held cart can be deleted from the list. */ }
+      }
       switch (result.kind) {
         case 'accepted':
           setReceipt(result.receipt)
@@ -220,8 +238,38 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
     }
   }
 
+  async function holdCart() {
+    if (holding || !cart.length || hasInvalidLine) return
+    setHolding(true)
+    setError(null)
+    try {
+      await request(token, endpoint(business.id, 'held-transactions'), {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId: branch.id, warehouseId: warehouse.id,
+          ...(customer ? { customerId: customer.id } : {}),
+          ...(holdLabel?.trim() ? { label: holdLabel.trim() } : {}),
+          ...(discount > 0n ? { discount: decimal(discount) } : {}),
+          items: cart.map((line) => ({ productId: line.product.id, quantity: line.quantity })),
+        }),
+      })
+      if (resumedCart) {
+        await request(token, endpoint(business.id, `held-transactions/${resumedCart.heldId}`), { method: 'DELETE' }).catch(() => undefined)
+      }
+      void client.invalidateQueries({ queryKey: ['held-transactions', business.id] })
+      setCart([]); setCustomer(null); setDiscountInput(''); setReference(''); setSplit([]); setMethod('cash')
+      setHoldLabel(null)
+      setMessage({ text: 'Sale held. Start the next customer, then resume it from Held Transactions.', review: false })
+      onResumedDone?.()
+    } catch (caught) {
+      setError(caught)
+    } finally {
+      setHolding(false)
+    }
+  }
+
   return <section className="page">
-    <div className="page-heading"><div><p className="breadcrumb"><ShoppingCart size={14} /> Sales <span>/</span> Point of sale</p><h1>{heldOrder ? `Checkout · ${heldOrder.tableName}` : 'New POS sale'}</h1><p className="page-subtitle">{branch.name}<span className="light-dot" />{warehouse.name}</p></div></div>
+    <div className="page-heading"><div><p className="breadcrumb"><ShoppingCart size={14} /> Sales <span>/</span> Point of sale</p><h1>{heldOrder ? `Checkout · ${heldOrder.tableName}` : resumedCart ? `Resumed sale${resumedCart.label ? ` · ${resumedCart.label}` : ''}` : 'New POS sale'}</h1><p className="page-subtitle">{branch.name}<span className="light-dot" />{warehouse.name}</p></div></div>
     {checkoutRestriction && <p className="notice notice-error" role="status">{checkoutRestriction}</p>}
     {message && <div className={`notice ${message.review ? 'notice-error' : 'notice-success'}`} role="status">{message.text}</div>}
     <div className={heldOrder ? undefined : 'checkout-grid'}>
@@ -313,9 +361,26 @@ export function SaleCheckout({ token, scope, online, onDirty, heldOrder, onRecei
             <CircleDollarSign size={17} />{pending ? 'Saving sale…' : method === 'split' ? 'Record split payment'
               : method === 'on_account' ? 'Charge customer account' : `Record ${paymentLabels[method].toLowerCase()} payment`}
           </button>
+          {!heldOrder && <button className="button" type="button"
+            disabled={pending || holding || !online || cart.length === 0 || hasInvalidLine}
+            title={online ? 'Park this cart and start a fresh sale' : 'Reconnect to hold a sale'}
+            onClick={() => setHoldLabel(resumedCart?.label ?? '')}>
+            Hold sale
+          </button>}
         </div>
       </article>
     </div>
+    {holdLabel !== null && <Modal title="Hold this sale" description="The cart is parked for this branch. Nothing is charged and stock does not change until the sale is completed."
+      onClose={() => { if (!holding) setHoldLabel(null) }}>
+      <form onSubmit={(event) => { event.preventDefault(); void holdCart() }}>
+        <div className="panel-notice">{error ? <ErrorNotice error={error} /> : null}
+          <Field label="Label (optional)"><input value={holdLabel} maxLength={120} autoFocus
+            placeholder="Customer name or note" onChange={(event) => setHoldLabel(event.target.value)} /></Field></div>
+        <div className="modal-actions"><button className="button" type="button" disabled={holding}
+          onClick={() => setHoldLabel(null)}>Cancel</button>
+          <button className="button button-primary" type="submit" disabled={holding}>{holding ? 'Holding…' : 'Hold sale'}</button></div>
+      </form>
+    </Modal>}
     {chooseCustomer && <CustomerPicker token={token} businessId={business.id} onClose={() => setChooseCustomer(false)}
       onSelect={(selected) => { setCustomer(selected); setChooseCustomer(false) }} />}
     {receipt && <Receipt token={token} sale={receipt} scope={scope} onClose={() => { setReceipt(null); onReceiptClose?.() }} />}
@@ -579,5 +644,107 @@ export function Inventory({ token, scope, onDirty, view = 'stock' }: Props & {
         <div className="modal-actions"><button className="button" type="button" onClick={() => setChosen(null)} disabled={pending}>Cancel</button><button className="button button-primary" type="submit" disabled={pending || Number(amount) <= 0}>{pending ? 'Receiving…' : 'Receive stock'}</button></div>
       </form>
     </Modal>}
+  </section>
+}
+
+export function HeldTransactions({ token, scope, online, onDirty }: Props & {
+  online: boolean; onDirty: (dirty: boolean) => void
+}) {
+  const { business, branch, warehouse } = scope
+  const client = useQueryClient()
+  const [resumed, setResumed] = useState<ResumedCart | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const held = useQuery({
+    queryKey: ['held-transactions', business.id, branch.id],
+    queryFn: ({ signal }) => request<{ items: HeldSummary[] }>(token,
+      endpoint(business.id, 'held-transactions', { branchId: branch.id }), { signal }),
+    enabled: online,
+  })
+  useEffect(() => { onDirty(resumed !== null) }, [resumed, onDirty])
+
+  async function resume(summary: HeldSummary) {
+    if (busyId) return
+    setBusyId(summary.id)
+    setError(null)
+    try {
+      const detail = await request<HeldDetail>(token, endpoint(business.id, `held-transactions/${summary.id}`))
+      setResumed({
+        heldId: detail.id,
+        label: detail.label,
+        discount: detail.discount,
+        customer: detail.customerId && detail.customerName ? {
+          id: detail.customerId, name: detail.customerName, phone: null, email: null,
+          address: null, taxNumber: null, notes: null, status: 'active', version: 1,
+        } : null,
+        items: detail.items.filter((item) => item.status === 'active').map((item) => ({
+          quantity: item.quantity.replace(/\.?0+$/, ''),
+          product: {
+            id: item.productId, name: item.name, sku: item.sku, barcode: item.barcode,
+            price: item.price, stock: item.stock, sellableStock: item.sellableStock,
+          },
+        })),
+      })
+      const unavailable = detail.items.filter((item) => item.status !== 'active')
+      if (unavailable.length) {
+        setError(new Error(`Removed unavailable items: ${unavailable.map((item) => item.name).join(', ')}.`))
+      }
+    } catch (caught) {
+      setError(caught)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function remove(summary: HeldSummary) {
+    if (busyId) return
+    setBusyId(summary.id)
+    setError(null)
+    try {
+      await request(token, endpoint(business.id, `held-transactions/${summary.id}`), { method: 'DELETE' })
+      void client.invalidateQueries({ queryKey: ['held-transactions', business.id] })
+    } catch (caught) {
+      setError(caught)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  if (resumed) return <>
+    {error ? <div className="notice notice-error" role="status">{error instanceof Error ? error.message : 'Some items were unavailable.'}</div> : null}
+    <SaleCheckout key={resumed.heldId} token={token} scope={scope} online={online} onDirty={onDirty}
+      resumedCart={resumed} onResumedDone={() => setResumed(null)} />
+    <div className="modal-actions"><button className="button" type="button" onClick={() => setResumed(null)}>
+      Back to held transactions</button></div>
+  </>
+
+  return <section className="page">
+    <div className="page-heading"><div><p className="breadcrumb"><ReceiptText size={14} /> Sales <span>/</span> Transactions</p>
+      <h1>Held transactions</h1><p className="page-subtitle">Parked carts for {branch.name} · {warehouse.name}</p></div></div>
+    {error ? <div className="panel-notice"><ErrorNotice error={error} /></div> : null}
+    {!online && <p className="panel-notice text-sm">Reconnect to view held transactions.</p>}
+    <article className="card">
+      {online && held.isPending && <Skeleton className="table-skeleton" />}
+      {held.isError && <div className="panel-notice"><ErrorNotice error={held.error} retry={() => void held.refetch()} /></div>}
+      {held.data && held.data.items.length === 0 &&
+        <Empty title="No held transactions" description="Use Hold sale at checkout to park a cart and serve the next customer." />}
+      {!!held.data?.items.length && <div className="table-scroll"><table className="data-table">
+        <thead><tr><th>Label</th><th>Customer</th><th>Held at</th><th className="numeric">Items</th>
+          <th className="numeric">Quantity</th><th className="numeric">Discount</th><th className="numeric">Action</th></tr></thead>
+        <tbody>{held.data.items.map((item) => <tr key={item.id}>
+          <td className="table-primary">{item.label ?? 'Held sale'}</td>
+          <td>{item.customerName ?? 'Walk-in'}</td>
+          <td>{businessDate(item.createdAt, business.timeZone)}</td>
+          <td className="numeric">{item.itemCount}</td>
+          <td className="numeric">{quantity(item.totalQuantity)}</td>
+          <td className="numeric">{item.discount === '0.00' ? '—' : money(item.discount, business.currency)}</td>
+          <td className="numeric">
+            <button className="button button-sm" type="button" disabled={busyId !== null}
+              onClick={() => void resume(item)}>{busyId === item.id ? 'Opening…' : 'Resume'}</button>{' '}
+            <button className="button button-sm" type="button" disabled={busyId !== null}
+              onClick={() => void remove(item)}>Delete</button>
+          </td>
+        </tr>)}</tbody></table></div>}
+    </article>
   </section>
 }
