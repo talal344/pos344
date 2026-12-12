@@ -5,6 +5,7 @@ coverage/
 .env
 .env.*
 !.env.example
+backups/
 playwright-report/
 test-results/
 supabase/.branches/

@@ -21,6 +21,10 @@ import { SaleReturnController, SaleReturnService } from './sale-returns.js';
 import { WorkspaceService } from './workspace.js';
 import { AccountingController, AccountingService } from './accounting.js';
 import { BankReconciliationController } from './bank-reconciliation.js';
+import { ExpensesController } from './expenses.js';
+import { IncomeController } from './income.js';
+import { PettyCashController } from './petty-cash.js';
+import { ContactLedgersService, CustomerLedgerController, SupplierLedgerController } from './contact-ledgers.js';
 import { PayablesController, PayablesService } from './payables.js';
 import { CashRegisterController, CashRegisterService } from './cash-register.js';
 import { CashReserveController, CashReserveService } from './cash-reserve.js';
@@ -30,6 +34,12 @@ import { PlatformController } from './platform.js';
 import { ApparelController } from './apparel.js';
 import { ElectronicsController } from './electronics.js';
 import { IndustrySettingsController } from './industry-settings.js';
+import { BusinessProfileController } from './business-profile.js';
+import { ReceiptSettingsController } from './receipt-settings.js';
+import { PaymentMethodsController } from './payment-methods.js';
+import { AuditLogsController } from './audit-logs.js';
+import { BranchesController } from './branches.js';
+import { MembersController } from './members.js';
 import { RestaurantProductionController } from './restaurant-production.js';
 import { RestaurantRecipesController } from './restaurant-recipes.js';
 import { RestaurantController } from './restaurant.js';
@@ -53,10 +63,13 @@ class DatabaseShutdown implements OnApplicationShutdown {
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 1000 }])],
-  controllers: [BusinessSupportController, PlatformSupportController, ReceiptEmailController, ReportsController, IndustrySettingsController, RestaurantController, RestaurantRecipesController, RestaurantProductionController, KitchenController, ElectronicsController, WarrantyClaimsController, ApparelController, PlatformController, AccountingController, BankReconciliationController, PayablesController, ReceivablesController, CashRegisterController, CashReserveController, OfflineSyncController, SaleReturnController, PurchasingController, StockOperationsController, HealthController, WorkspaceController, DashboardController, ProductController, InventoryController, SalesController, CustomerController],
-  providers: [AccountingService, PayablesService, ReceivablesService, CashRegisterService, CashReserveService, OfflineSyncService, SaleReturnService, WorkspaceService, ProductService, DashboardService, InventoryService, InventoryOperations, PurchasingService, SalesService, CustomerService, DatabaseShutdown, AuthGuard,
+  controllers: [MembersController, BranchesController, AuditLogsController, PaymentMethodsController, ReceiptSettingsController, BusinessProfileController, BusinessSupportController, PlatformSupportController, ReceiptEmailController, ReportsController, IndustrySettingsController, RestaurantController, RestaurantRecipesController, RestaurantProductionController, KitchenController, ElectronicsController, WarrantyClaimsController, ApparelController, PlatformController, AccountingController, BankReconciliationController, ExpensesController, IncomeController, PettyCashController, CustomerLedgerController, SupplierLedgerController, PayablesController, ReceivablesController, CashRegisterController, CashReserveController, OfflineSyncController, SaleReturnController, PurchasingController, StockOperationsController, HealthController, WorkspaceController, DashboardController, ProductController, InventoryController, SalesController, CustomerController],
+  providers: [AccountingService, ContactLedgersService, PayablesService, ReceivablesService, CashRegisterService, CashReserveService, OfflineSyncService, SaleReturnService, WorkspaceService, ProductService, DashboardService, InventoryService, InventoryOperations, PurchasingService, SalesService, CustomerService, DatabaseShutdown, AuthGuard,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
-    { provide: Database, useFactory: () => new Database(requireEnv('DATABASE_URL')) },
+    { provide: Database, useFactory: () => new Database(requireEnv('DATABASE_URL'), {
+      poolMax: Number(process.env.DATABASE_POOL_MAX) || undefined,
+      caCert: process.env.DATABASE_CA_CERT || undefined,
+    }) },
     { provide: AUTH_CLIENT, useFactory: () => makeAuthClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_PUBLISHABLE_KEY', process.env.SUPABASE_ANON_KEY)) },
   ],
 })

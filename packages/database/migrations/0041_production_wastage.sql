@@ -111,7 +111,7 @@ LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pos, pg_temp AS $$
         WHEN reverses IS NOT NULL OR value < 0 THEN '5100' ELSE '4100' END
 $$;
 
-CREATE OR REPLACE FUNCTION apply_document_movement() RETURNS trigger LANGUAGE plpgsql
+CREATE OR REPLACE FUNCTION pos.apply_document_movement() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, pos, pg_temp AS $$
 DECLARE
     prior inventory_balances%ROWTYPE;

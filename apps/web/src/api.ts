@@ -70,6 +70,15 @@ export type Business = {
   currency: string
   timeZone: string
   taxRateBps: number
+  address?: string | null
+  phone?: string | null
+  email?: string | null
+  taxNumber?: string | null
+  receiptHeader?: string | null
+  receiptFooter?: string | null
+  receiptShowContact?: boolean
+  receiptPaperWidth?: number
+  paymentMethods?: string[]
   checkoutAccess?: { state: 'active' | 'paused' | 'expired'; offline: boolean }
   role: string
   permissions: string[]
@@ -233,4 +242,14 @@ export function store(key: string, value: unknown) {
   } catch {
     // The session stays usable if browser storage is disabled.
   }
+}
+
+/** Contact lines printed on receipts when the business enables them in Receipt Settings. */
+export function receiptContactLines(business: Business): string[] {
+  if (!business.receiptShowContact) return []
+  return [
+    business.address,
+    [business.phone, business.email].filter(Boolean).join(' · ') || null,
+    business.taxNumber ? `Tax No: ${business.taxNumber}` : null,
+  ].filter((line): line is string => !!line)
 }

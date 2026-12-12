@@ -14,6 +14,23 @@ Successful operations return `{ "data": … }`. Errors return `{ "error": { "cod
 | GET | `/me` | Authenticated | Read the caller and authorized businesses, branches, warehouses and effective permissions. |
 | POST | `/businesses` | Authenticated | Create an organization, business, default branch and warehouse, and owner membership in one transaction. |
 | PUT | `/businesses/{businessId}/checkout-tax` | `settings.manage` | Update the business-wide tax-exclusive checkout rate. |
+| GET | `/businesses/{businessId}/profile` | `settings.manage` | Read the editable business profile. |
+| PUT | `/businesses/{businessId}/profile` | `settings.manage` | Update the business profile at its current version. |
+| GET | `/businesses/{businessId}/receipt-settings` | `settings.manage` | Read invoice and receipt settings. |
+| PUT | `/businesses/{businessId}/receipt-settings` | `settings.manage` | Update invoice and receipt settings at their current version. |
+| GET | `/businesses/{businessId}/payment-methods` | `settings.manage` | Read which checkout payment methods are enabled. |
+| PUT | `/businesses/{businessId}/payment-methods` | `settings.manage` | Enable or disable card, bank transfer and on-account checkout. |
+| GET | `/businesses/{businessId}/audit-logs` | `settings.manage` | List audit log entries within the inclusive `from` and `through` dates, optionally by `actorId`, `action` and `entityType`. |
+| GET | `/businesses/{businessId}/branches` | `settings.manage` | List branches with contact details and warehouse counts. |
+| POST | `/businesses/{businessId}/branches` | `settings.manage` | Create a branch with its first warehouse. |
+| PATCH | `/businesses/{businessId}/branches/{branchId}` | `settings.manage` | Update branch name, code and contact details. |
+| GET | `/businesses/{businessId}/members` | `settings.manage` | List business members with roles and status. |
+| POST | `/businesses/{businessId}/members` | `settings.manage` | Add an existing POS Pro user to the business by email. |
+| PATCH | `/businesses/{businessId}/members/{userId}` | `settings.manage` | Change a member role or suspend/reactivate the membership. |
+| GET | `/businesses/{businessId}/roles` | `settings.manage` | List roles, their permissions and the permission catalog. |
+| POST | `/businesses/{businessId}/roles` | `settings.manage` | Create a custom role. |
+| PATCH | `/businesses/{businessId}/roles/{roleId}` | `settings.manage` | Rename a custom role or replace its permissions. |
+| DELETE | `/businesses/{businessId}/roles/{roleId}` | `settings.manage` | Delete an unused custom role. |
 | GET | `/businesses/{businessId}/dashboard` | `dashboard.read` | Read sales, average order, catalog, and inventory indicators. |
 | GET | `/businesses/{businessId}/dashboard/sales-forecast` | `dashboard.read` | Read branch sales history and net-revenue estimates. |
 | GET | `/businesses/{businessId}/catalog` | `products.read` | Read categories, brands, and units for product forms and catalog management. |
@@ -29,6 +46,18 @@ Successful operations return `{ "data": … }`. Errors return `{ "error": { "cod
 `GET /me` returns `{id,email,fullName,platformAdministrator,businesses}`. A business contains `{id,name,category,modules,country,currency,timeZone,taxRateBps,checkoutAccess,role,permissions,branches}`. The checkout access object contains `state` (`active`, `paused` or `expired`) and `offline` (boolean). Each branch contains `{id,name,code,warehouses}` and each warehouse contains `{id,name,code}`.
 
 Any authenticated user can read `GET /industry-presets` for the preset and module catalogs. `GET /businesses/{businessId}/industry` returns the current `category`, registry `preset`, `modules` and configuration `version`. `PUT` at the same path accepts `{preset,modules,version}`, includes the preset's primary module and returns the saved `version`. Both business routes require `settings.manage`. Open dependencies or a stale version return `409`.
+
+`GET /profile` within a business returns `{name,country,currency,timeZone,address,phone,email,taxNumber,invoicePrefix,version}`. `PUT` accepts the same fields except `currency`, which is fixed at onboarding because recorded amounts are stored in its minor units, and returns the saved profile with its incremented `version`. Optional contact fields accept `null` to clear them. A stale `version` produces `409 PROFILE_CHANGED`. A new invoice prefix applies to future sales only.
+
+`GET /receipt-settings` within a business returns `{header,footer,showContact,paperWidth,version}`. `PUT` accepts the same fields and returns the saved settings with the incremented `version`; a stale `version` produces `409 RECEIPT_SETTINGS_CHANGED`. Header and footer text and the optional contact block (address, phone, email and tax number from the business profile) render on sale and return receipts, printed receipts and receipt emails. `paperWidth` is `58` or `80` and is the default for Android Bluetooth printing.
+
+`GET /payment-methods` within a business returns `{methods:[{method,enabled}]}` for `cash`, `card`, `bank_transfer` and `on_account`. `PUT` accepts `{card,bankTransfer,onAccount}` booleans and returns the saved state. Cash is always enabled because offline checkout is cash-only. Disabled methods are hidden at checkout and rejected with `400 PAYMENT_METHOD_DISABLED`; the database insert policy enforces the same rule on every sale path. Refunds still return to the original tender.
+
+`GET /audit-logs` within a business requires `from` and `through` (at most 366 business-local dates) and accepts `actorId`, `action`, `entityType`, `page` and `limit`. It returns `{items,total,page,limit,actors,actions,entityTypes}` newest first; each item contains `id`, `actorId`, `actorName`, `actorEmail`, `action`, `entityType`, `entityId`, `details` and `createdAt`. The `actors`, `actions` and `entityTypes` lists populate filter choices.
+
+Branch records contain `{id,name,code,address,phone,warehouses}`. `POST /branches` accepts `{name,code,address,phone,warehouseName}` and creates the branch and its first warehouse in one transaction (warehouse codes are unique per business, so the warehouse takes the branch code, suffixed if already used); `warehouseName` defaults to `Main Warehouse`. `PATCH` accepts `{name,code,address,phone}`. Codes are unique per business; a duplicate returns `409 BRANCH_CODE_USED`. There is no branch deactivation: the model has no branch-status concept.
+
+Members contain `{userId,name,email,roleId,roleName,status,isSelf,createdAt}`. `POST /members` accepts `{email,roleId}`; the person must already have a POS Pro account because the API holds no Supabase admin credentials for invites, and an unknown email returns `404 USER_NOT_FOUND`. `PATCH /members/{userId}` accepts `roleId` and/or `status` (`active` or `suspended`); suspending yourself returns `400 CANNOT_SUSPEND_SELF`. Roles contain `{id,name,system,memberCount,permissions}` and `GET /roles` also returns the `permissions` catalog. Built-in roles cannot be renamed or deleted (`409 SYSTEM_ROLE`), a role with members cannot be deleted (`409 ROLE_IN_USE`), Business Owner must keep `settings.manage` (`400 OWNER_PERMISSION_REQUIRED`), and any change that would leave no active member able to manage settings returns `409 LAST_SETTINGS_ADMIN`. Member and role changes are audited.
 
 `PUT /checkout-tax` within a business accepts `{taxRateBps,expectedTaxRateBps}` and returns `{taxRateBps}`. Both rates are integer basis points from 0 to 10000. A rate of 825 represents 8.25%, and the default of 0 disables tax. A stale expected rate produces `409 TAX_RATE_CHANGED`. Rate changes affect future sales across every branch.
 
@@ -187,7 +216,7 @@ The routes below are scoped under `/businesses/{businessId}`.
 
 | Method | Route | Access | Purpose |
 | --- | --- | --- | --- |
-| GET | `/accounting/accounts` | `accounting.read` | Read the business chart with account code, name, type and `manualPostingAllowed`. |
+| GET | `/accounting/accounts` | `accounting.read` | Read the business chart with account code, name, type, `manualPostingAllowed`, `expenseAllowed` and `incomeAllowed`. |
 | GET | `/accounting/journals` | `accounting.read` | List posted journals, newest first. |
 | GET | `/accounting/journals/{journalId}` | `accounting.read` | Read the posted entry, its account lines and total debits and credits. |
 | POST | `/accounting/journals` | `accounting.read` and `accounting.write` | Post a balanced manual journal on an open business-local date. |
@@ -197,6 +226,19 @@ The routes below are scoped under `/businesses/{businessId}`.
 | GET | `/accounting/bank-reconciliation/{statementId}/matches` | `accounting.read` | Read paginated matched journal amounts, including those on a reopened statement. |
 | POST | `/accounting/bank-reconciliation` | `accounting.read` and `accounting.write` | Save a bank statement with exact matches. |
 | POST | `/accounting/bank-reconciliation/{statementId}/reopen` | `accounting.read` and `accounting.write` | Reopen the latest active statement and restore its movements to the list of unmatched postings. |
+| GET | `/accounting/expenses` | `accounting.read` | List expenses and reversals within the inclusive `from` and `through` dates, optionally by `branchId`, with the net period total. |
+| POST | `/accounting/expenses` | `accounting.read` and `accounting.write` | Record an expense against an expense-category account, paid from cash (`1000`) or bank (`1020`), posting a balanced journal atomically. Idempotent by `clientId`. |
+| POST | `/accounting/expenses/{expenseId}/reverse` | `accounting.read` and `accounting.write` | Record an exact reversal of an expense with a reason; the original stays in history. |
+| GET | `/accounting/income` | `accounting.read` | List other income and reversals within the inclusive `from` and `through` dates, optionally by `branchId`, with the net period total. |
+| POST | `/accounting/income` | `accounting.read` and `accounting.write` | Record other income against an income-category account, received into cash (`1000`) or bank (`1020`), posting a balanced journal atomically. Idempotent by `clientId`. |
+| POST | `/accounting/income/{incomeId}/reverse` | `accounting.read` and `accounting.write` | Record an exact reversal of an income entry with a reason; the original stays in history. |
+| GET | `/accounting/petty-cash` | `accounting.read` | List petty cash transactions and reversals within the inclusive `from` and `through` dates, optionally by `branchId`, with every branch float balance. |
+| POST | `/accounting/petty-cash` | `accounting.read` and `accounting.write` | Record a petty cash `top_up` or `return` against cash (`1000`) or bank (`1020`), or `spend` against an expense-category account, posting a balanced journal against the float (`1030`) atomically. Spending and returns cannot exceed the branch float. Idempotent by `clientId`. |
+| POST | `/accounting/petty-cash/{transactionId}/reverse` | `accounting.read` and `accounting.write` | Record an exact reversal of a petty cash transaction with a reason; the original stays in history. |
+| GET | `/accounting/customer-ledger` | `accounting.read` | List customers with outstanding credit balances (positive means the customer owes the business), searchable by name, phone or email, with the total outstanding. |
+| GET | `/accounting/customer-ledger/{customerId}` | `accounting.read` | Read a customer statement within the inclusive `from` and `through` dates, optionally by `branchId`: opening balance, credit sales, payments and returns from Accounts Receivable (`1100`) oldest first with running balance, and closing balance. |
+| GET | `/accounting/supplier-ledger` | `accounting.read` | List suppliers with outstanding payable balances (positive means the business owes the supplier), searchable by name, phone or email, with the total payable. |
+| GET | `/accounting/supplier-ledger/{supplierId}` | `accounting.read` | Read a supplier statement within the inclusive `from` and `through` dates: opening balance, invoices, payments and reversals from Accounts Payable (`2000`) oldest first with running balance, and closing balance. Payable documents carry no branch, so there is no branch filter. |
 | GET | `/accounting/ledger` | `accounting.read` | Read one account's movements and running balance, oldest first. |
 | GET | `/accounting/report?from=YYYY-MM-DD&through=YYYY-MM-DD` | `accounting.read` | Trial balance, period profit and loss, and balance sheet as of the end date. |
 | GET | `/accounting/periods` | `accounting.read` | Period close history. |

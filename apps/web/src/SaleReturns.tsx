@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Printer, RotateCcw } from 'lucide-react'
-import { businessDate, endpoint, money, paymentLabels, quantity, request, type Page, type PaymentMethod, type SaleDetail, type WorkspaceScope } from './api'
+import { businessDate, endpoint, money, paymentLabels, quantity, receiptContactLines, request, type Page, type PaymentMethod, type SaleDetail, type WorkspaceScope } from './api'
 import { decimalQuantity, quantityInMillis, TablePage, useCommandId, useRefreshInventory } from './InventoryCommon'
 import { ErrorNotice, Field, Modal, PrintButton, Skeleton } from './ui'
 
@@ -63,13 +63,17 @@ export function SaleReturnReceipt({ token, scope, returnId, close }: Props & { r
     queryFn: ({ signal }) => request<ReturnDetail>(token, endpoint(business.id, `sale-returns/${returnId}`), { signal }),
   })
   const receipt = detail.data
-  const receiptText = receipt && [business.name, `Return of ${receipt.saleNumber}`, receipt.warehouseName,
+  const contactLines = receiptContactLines(business)
+  const receiptText = receipt && [business.name,
+    ...(business.receiptHeader ? [business.receiptHeader] : []), ...contactLines,
+    `Return of ${receipt.saleNumber}`, receipt.warehouseName,
     businessDate(receipt.createdAt, business.timeZone), receipt.reason, '',
     ...receipt.items.flatMap((item) => [item.productName, `${item.sku} · ${quantity(item.quantity)}`]), '',
     ...receipt.refunds.map(({ method, amount, reference }) =>
       `${method === 'on_account' ? 'Account credit' : `${paymentLabels[method]} refund`}: ${money(amount, receipt.currency)}${reference ? ` · Ref ${reference}` : ''}`),
     ...(receipt.tax === '0.00' ? [] : [`Tax included: ${money(receipt.tax, receipt.currency)}`]),
     `Total refunded: ${money(receipt.total, receipt.currency)}`,
+    ...(business.receiptFooter ? ['', business.receiptFooter] : []),
   ].join('\n')
   return <Modal title="Sale return receipt" description={receipt ? `Return of ${receipt.saleNumber}` : 'Loading return'} onClose={close} className="receipt-dialog">
     <div className="receipt-body">
@@ -78,6 +82,8 @@ export function SaleReturnReceipt({ token, scope, returnId, close }: Props & { r
       {receipt && <>
         <div className="panel-notice">
           <strong>{business.name} · {receipt.warehouseName}</strong>
+          {business.receiptHeader && <span>{business.receiptHeader}</span>}
+          {contactLines.map((line) => <span key={line}>{line}</span>)}
           <span>{businessDate(receipt.createdAt, business.timeZone)}</span>
           <p>{receipt.reason}</p>
         </div>
@@ -98,7 +104,7 @@ export function SaleReturnReceipt({ token, scope, returnId, close }: Props & { r
       </>}
     </div>
     <div className="modal-actions"><button type="button" className="button" onClick={close}>Close</button>
-      {receipt && <PrintButton receiptText={receiptText}><Printer size={16} /> Print return receipt</PrintButton>}</div>
+      {receipt && <PrintButton receiptText={receiptText} defaultPaper={business.receiptPaperWidth === 80 ? 80 : 58}><Printer size={16} /> Print return receipt</PrintButton>}</div>
   </Modal>
 }
 

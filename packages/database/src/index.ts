@@ -1,11 +1,24 @@
+import { rootCertificates } from 'node:tls';
 import { Pool, type PoolClient } from 'pg';
 
 export type BusinessMembership = { roleName: string; permissions: string[] };
+export type DatabaseOptions = { poolMax?: number; caCert?: string };
+
+// Hosting dashboards often mangle multi-line environment values: newlines may
+// arrive escaped as literal "\n", or the operator may paste the certificate
+// base64-encoded to keep it on one line. Accept all three forms so TLS
+// verification does not silently break on a formatting detail.
+export function normalizeCaCert(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('-----BEGIN')) return trimmed.replaceAll('\\n', '\n');
+  const decoded = Buffer.from(trimmed, 'base64').toString('utf8').trim();
+  return decoded.startsWith('-----BEGIN') ? decoded : trimmed;
+}
 
 export class Database {
   private readonly pool: Pool;
 
-  constructor(connectionString: string) {
+  constructor(connectionString: string, options: DatabaseOptions = {}) {
     let connection: URL;
     let role: string;
     try {
@@ -14,10 +27,29 @@ export class Database {
     } catch {
       throw new Error('DATABASE_URL must be a valid PostgreSQL connection URL.');
     }
-    if (!['postgres:', 'postgresql:'].includes(connection.protocol) || role !== 'pos_runtime') {
+    // Supabase's shared pooler routes by a `role.project-ref` username; the
+    // database role itself is still pos_runtime.
+    if (!['postgres:', 'postgresql:'].includes(connection.protocol) || !/^pos_runtime(\.[a-z0-9]+)?$/u.test(role)) {
       throw new Error('DATABASE_URL must connect as the PostgreSQL pos_runtime role.');
     }
-    this.pool = new Pool({ connectionString, application_name: 'pos-pro-api', connectionTimeoutMillis: 5000 });
+    // Hosted Supabase signs database certificates with its own root CA, which
+    // Node does not bundle. When the operator supplies that CA, strip any
+    // ssl* URL parameters (node-postgres would let them replace this config)
+    // and verify the server properly instead of disabling verification.
+    let ssl: { ca: string[]; rejectUnauthorized: true } | undefined;
+    if (options.caCert) {
+      for (const name of [...connection.searchParams.keys()]) {
+        if (name.startsWith('ssl')) connection.searchParams.delete(name);
+      }
+      ssl = { ca: [...rootCertificates, normalizeCaCert(options.caCert)], rejectUnauthorized: true };
+    }
+    this.pool = new Pool({
+      connectionString: connection.toString(),
+      application_name: 'pos-pro-api',
+      connectionTimeoutMillis: 5000,
+      ...(options.poolMax ? { max: options.poolMax } : {}),
+      ...(ssl ? { ssl } : {}),
+    });
     this.pool.on('error', (error) => {
       console.error('An idle PostgreSQL connection closed unexpectedly.', error.name);
     });

@@ -4,7 +4,7 @@ ALTER TABLE sale_payments DROP CONSTRAINT sale_payments_one_per_sale;
 CREATE INDEX sale_payments_sale_idx ON sale_payments (business_id, sale_id);
 CREATE UNIQUE INDEX sale_payments_one_cash_idx ON sale_payments (business_id, sale_id) WHERE method = 'cash';
 
-CREATE OR REPLACE FUNCTION ensure_balanced_journal(target_business uuid, target_entry uuid) RETURNS void
+CREATE OR REPLACE FUNCTION pos.ensure_balanced_journal(target_business uuid, target_entry uuid) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pos, pg_temp AS $$
 DECLARE
     target_sale_id uuid;

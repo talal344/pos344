@@ -32,14 +32,14 @@ export const completeProduction = z.strictObject({ quantity: wholeUnits });
 export const reverseProductionWastage = z.strictObject({ clientId: id, reason: z.string().trim().min(1).max(500) });
 export const recordProductionWastage = reverseProductionWastage.extend({ quantity: wholeUnits });
 
-const countryCode = z.string().regex(/^[A-Z]{2}$/);
+export const countryCode = z.string().regex(/^[A-Z]{2}$/);
 const currencyCode = z.string().regex(/^[A-Z]{3}$/).refine((value) => {
   // POS Pro stores PKR to two places even when the runtime formats it as whole rupees.
   if (value === 'PKR') return true;
   if (!Intl.supportedValuesOf('currency').includes(value)) return false;
   return new Intl.NumberFormat('en', { style: 'currency', currency: value }).resolvedOptions().maximumFractionDigits === 2;
 }, 'Select a supported currency that uses two fractional digits.');
-const timeZone = z.string().min(1).max(75).refine((value) => {
+export const timeZone = z.string().min(1).max(75).refine((value) => {
   try {
     new Intl.DateTimeFormat('en', { timeZone: value });
     return /^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value);

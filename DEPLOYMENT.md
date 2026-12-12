@@ -11,6 +11,12 @@ The reproducible local environment uses Docker through the Supabase CLI. Follow 
 
 The root Docker Compose file builds the API container and expects operator-supplied production endpoints. Copy the server-side connection values from `.env.example` into a separate `.env.deploy` file, then run `docker compose up --build -d`. Run database migrations separately from the API process. No hosted environment or app store release has been provisioned.
 
+## Pilot deployment: Vercel + Supabase free tier
+
+The pilot runs two Vercel projects from this repository (web root `apps/web`, API root `apps/api`) against a Supabase free project on the `*.vercel.app` subdomain; no custom domain yet. `apps/web/vercel.json` builds the static bundle with SPA rewrites and cache headers. `apps/api/vercel.json` plus `apps/api/api/index.js` run the NestJS API as a serverless function — viable because the API has no websockets, cron jobs or long-running work; requests are short CRUD calls. Known trade-offs: cold starts, the in-memory rate limiter is per instance, and Vercel's Hobby plan is restricted to non-commercial use, so paying customers require Vercel Pro or moving the API to the Docker image on a container host (the same build runs unchanged via `src/main.ts`).
+
+For hosted Supabase, provision and migrate through the session pooler (`postgres.<project-ref>` and `pos_runtime.<project-ref>` on port 5432; direct connections are IPv6-only), then run the API through the transaction pooler (`pos_runtime.<project-ref>` on port 6543) with `DATABASE_POOL_MAX=2`. Set `DATABASE_CA_CERT` to the public Supabase root CA (`prod-ca-2021.crt` from Database settings) so TLS is verified. The free plan has no automated backups and pauses after a week of inactivity: take logical snapshots with `pnpm db:backup` (session pooler or direct connection; needs `pg_dump`) and copy them offsite encrypted.
+
 ## Receipt email
 
 Set `POS_RESEND_API_KEY` and `POS_RECEIPT_EMAIL_FROM` on the API host only. Use a verified sender domain for the configured address. Check acceptance and inbox delivery using a controlled recipient and the receipt's confirmation flow during staging. The register reports provider acceptance. Use the provider's delivery activity to investigate a missing receipt. [Resend send API](https://resend.com/docs/api-reference/emails/send-email)

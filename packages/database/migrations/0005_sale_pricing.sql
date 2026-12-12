@@ -40,7 +40,7 @@ REVOKE ALL ON FUNCTION create_business_sales_tax_account() FROM PUBLIC;
 CREATE TRIGGER business_sales_tax_account AFTER INSERT ON businesses
 FOR EACH ROW EXECUTE FUNCTION create_business_sales_tax_account();
 
-CREATE OR REPLACE FUNCTION ensure_complete_sale(target_business uuid, target_sale uuid) RETURNS void
+CREATE OR REPLACE FUNCTION pos.ensure_complete_sale(target_business uuid, target_sale uuid) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pos, pg_temp AS $$
 BEGIN
     IF NOT EXISTS (
@@ -69,7 +69,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION ensure_balanced_journal(target_business uuid, target_entry uuid) RETURNS void
+CREATE OR REPLACE FUNCTION pos.ensure_balanced_journal(target_business uuid, target_entry uuid) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pos, pg_temp AS $$
 DECLARE
     revenue_minor bigint;

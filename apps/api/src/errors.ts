@@ -120,7 +120,18 @@ export class ApiExceptionFilter implements ExceptionFilter {
       response.status(503).json({ error: { code: 'RETRY_TRANSACTION', message: 'The transaction could not finish. Retry the same request.' } });
       return;
     }
-    this.logger.error(`Unhandled request exception (${exception instanceof Error ? exception.name : 'unknown'}).`);
+    // Keep the client response generic, but log enough server-side to
+    // diagnose: PostgreSQL errors carry name "error" and hide the cause in
+    // code/message/detail, so include those fields when present.
+    const fields = exception && typeof exception === 'object'
+      ? ['code', 'detail', 'constraint', 'table', 'routine']
+        .map((field) => [field, (exception as Record<string, unknown>)[field]] as const)
+        .filter(([, value]) => typeof value === 'string' && value)
+        .map(([field, value]) => `${field}=${value}`)
+        .join(' ')
+      : '';
+    const message = exception instanceof Error ? `${exception.name}: ${exception.message}` : 'unknown exception';
+    this.logger.error(`Unhandled request exception. ${message}${fields ? ` (${fields})` : ''}`, exception instanceof Error ? exception.stack : undefined);
     response.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'The request could not be completed.' } });
   }
 }

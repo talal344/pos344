@@ -75,8 +75,11 @@ export class AccountingService {
 
   accounts(identity: Identity, businessId: string) {
     return this.workspace.inBusiness(identity, businessId, 'accounting.read', async (client) => {
-      const { rows } = await client.query<Pick<Balance, 'code' | 'name' | 'type'> & { manualPostingAllowed: boolean }>(`
-        SELECT code, name, type, pos.manual_journal_account_allowed(code) AS "manualPostingAllowed"
+      const { rows } = await client.query<Pick<Balance, 'code' | 'name' | 'type'> &
+        { manualPostingAllowed: boolean; expenseAllowed: boolean; incomeAllowed: boolean }>(`
+        SELECT code, name, type, pos.manual_journal_account_allowed(code) AS "manualPostingAllowed",
+          pos.expense_account_allowed(type, code) AS "expenseAllowed",
+          pos.income_account_allowed(type, code) AS "incomeAllowed"
         FROM chart_of_accounts WHERE business_id = $1 ORDER BY code`, [businessId]);
       return rows;
     });

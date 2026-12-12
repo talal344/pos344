@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Client } from 'pg';
-import { Database } from '../src/index.ts';
+import { Database, normalizeCaCert } from '../src/index.ts';
 
 const integration = process.env.POS_DATABASE_INTEGRATION === '1';
 const { DATABASE_MIGRATION_URL, DATABASE_URL } = process.env;
@@ -20,6 +20,22 @@ async function rejectInSavepoint(client, operation, sqlState) {
 
 test('runtime connection rejects the migrator role', () => {
   assert.throws(() => new Database('postgresql://postgres@127.0.0.1/postgres'), /pos_runtime/u);
+  assert.throws(() => new Database('postgresql://postgres.abcdefghijklmnopqrst@aws-0-eu-west-1.pooler.supabase.com:6543/postgres'), /pos_runtime/u);
+});
+
+test('runtime connection accepts the Supabase pooler username form', async () => {
+  const database = new Database(
+    'postgresql://pos_runtime.abcdefghijklmnopqrst:secret@aws-0-eu-west-1.pooler.supabase.com:6543/postgres',
+    { poolMax: 2 },
+  );
+  await database.close();
+});
+
+test('CA certificate normalization accepts PEM, escaped newlines and base64', () => {
+  const pem = '-----BEGIN CERTIFICATE-----\nabc123\n-----END CERTIFICATE-----';
+  assert.equal(normalizeCaCert(pem), pem);
+  assert.equal(normalizeCaCert(pem.replaceAll('\n', '\\n')), pem);
+  assert.equal(normalizeCaCert(Buffer.from(pem).toString('base64')), pem);
 });
 
 test('PostgreSQL enforces identity, tenant, role and ledger boundaries', { skip: !integration }, async (suite) => {

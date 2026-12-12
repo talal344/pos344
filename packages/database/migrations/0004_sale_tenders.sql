@@ -30,7 +30,7 @@ CREATE TRIGGER business_tender_accounts AFTER INSERT ON businesses
 FOR EACH ROW EXECUTE FUNCTION create_business_tender_accounts();
 
 -- Extend journal validation for noncash tenders, including lines appended to an existing entry.
-CREATE OR REPLACE FUNCTION ensure_balanced_journal(target_business uuid, target_entry uuid) RETURNS void
+CREATE OR REPLACE FUNCTION pos.ensure_balanced_journal(target_business uuid, target_entry uuid) RETURNS void
     LANGUAGE plpgsql SET search_path = pg_catalog, pos, pg_temp AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM journal_entries WHERE (business_id, id) = (target_business, target_entry))
