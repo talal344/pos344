@@ -170,9 +170,9 @@ async function resolveCatalogEntry(
     for (let attempt = 0; attempt < 20 && !created; attempt += 1) {
       const abbreviation = attempt === 0 ? name.slice(0, 16) : `${name.slice(0, 13)}-${attempt + 1}`;
       const { rows } = await client.query<{ id: string }>(`
-        INSERT INTO units (business_id, name, abbreviation) VALUES ($1, $2, $3)
+        INSERT INTO units (business_id, name, abbreviation, created_by) VALUES ($1, $2, $3, $4)
         ON CONFLICT DO NOTHING RETURNING id
-      `, [businessId, name, abbreviation]);
+      `, [businessId, name, abbreviation, actorId]);
       created = rows[0];
       if (!created) {
         const { rows: [again] } = await client.query<{ id: string }>(
@@ -183,13 +183,13 @@ async function resolveCatalogEntry(
     }
   } else {
     const { rows } = await client.query<{ id: string }>(`
-      INSERT INTO ${kind} (business_id, name) VALUES ($1, $2)
+      INSERT INTO ${kind} (business_id, name, created_by) VALUES ($1, $2, $3)
       ON CONFLICT (business_id, name) DO NOTHING RETURNING id
-    `, [businessId, name]);
+    `, [businessId, name, actorId]);
     created = rows[0];
     if (!created) {
       const { rows: [again] } = await client.query<{ id: string }>(
-        `SELECT id FROM ${kind} WHERE business_id = $1 AND lower(name) = lower($2) LIMIT 1`, [businessId, name]);
+        `SELECT id FROM ${kind} WHERE business_id = $1 AND lower(name) = lower($2) LIMIT 1`, [businessId, name, actorId]);
       created = again;
     }
   }
