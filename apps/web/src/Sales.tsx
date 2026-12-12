@@ -516,7 +516,7 @@ export function SaleReceiptLookup({ token, scope, saleId, onClose }: Props & { s
     viewReturn={receipt.returnId ? () => setReturnId(receipt.returnId ?? null) : undefined} />
 }
 
-function Receipt({ token, sale, scope, onClose, returnSale, partialReturn, viewReturn }: {
+export function Receipt({ token, sale, scope, onClose, returnSale, partialReturn, viewReturn }: {
   token: string; sale: SaleDetail; scope: WorkspaceScope; onClose: () => void; returnSale?: () => void; partialReturn?: () => void; viewReturn?: () => void
 }) {
   const currency = sale.currency ?? scope.business.currency

@@ -12,6 +12,7 @@ import { DashboardService } from './dashboard.js';
 import { ApiError, parse } from './errors.js';
 import { ProductImportService, productImportConfirm, productImportPreview } from './product-import.js';
 import { HeldTransactionService, heldTransactionCreate, heldTransactionQuery } from './held-transactions.js';
+import { QuickSaleService, quickSaleQuery } from './quick-sale.js';
 import { ProductService } from './products.js';
 import { SalesService } from './sales.js';
 import { InventoryService } from './stock.js';
@@ -337,5 +338,23 @@ export class HeldTransactionController {
   @ApiOperation({ summary: 'Delete a held transaction' })
   async remove(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Param('heldId') heldId: string) {
     return { data: await this.held.remove(identity, parse(id, businessId), parse(id, heldId)) };
+  }
+}
+
+@ApiTags('Sales')
+@ApiBearerAuth()
+@UseGuards(AuthGuard)
+@ApiParam({ name: 'businessId', type: String, format: 'uuid' })
+@Controller('businesses/:businessId/quick-sale')
+export class QuickSaleController {
+  constructor(@Inject(QuickSaleService) private readonly quickSale: QuickSaleService) {}
+
+  @Get('products')
+  @ApiOperation({ summary: 'List Quick Sale grid products, frequent first' })
+  @ApiQuery({ name: 'branchId', required: true })
+  @ApiQuery({ name: 'warehouseId', required: true })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async products(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Query() query: unknown) {
+    return { data: await this.quickSale.products(identity, parse(id, businessId), parse(quickSaleQuery, query)) };
   }
 }
