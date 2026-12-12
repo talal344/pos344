@@ -93,6 +93,51 @@ export type ExpenseReportRow = {
   expensesMinor: string; reversalsMinor: string;
 };
 
+/** Net sale/return event rows (cashier-wise, customer-wise) with totals. */
+export function summarizeEventRows(rows: ReportRow[]) {
+  const totals = { saleCount: 0, returnCount: 0, sales: 0n, returns: 0n, discount: 0n, tax: 0n, total: 0n };
+  const items = rows.map(({ key, label, saleCount, returnCount, ...row }) => {
+    const sales = BigInt(row.salesMinor);
+    const returns = BigInt(row.returnsMinor);
+    const discount = BigInt(row.discountMinor);
+    const tax = BigInt(row.taxMinor);
+    const total = BigInt(row.totalMinor);
+    totals.saleCount += saleCount;
+    totals.returnCount += returnCount;
+    totals.sales += sales;
+    totals.returns += returns;
+    totals.discount += discount;
+    totals.tax += tax;
+    totals.total += total;
+    return { key, label, saleCount, returnCount, ...amounts(sales, returns, discount, tax, total) };
+  });
+  return { items, totals: { saleCount: totals.saleCount, returnCount: totals.returnCount,
+    ...amounts(totals.sales, totals.returns, totals.discount, totals.tax, totals.total) } };
+}
+
+export type IncomeReportRow = {
+  accountCode: string; accountName: string; entryCount: number;
+  incomeMinor: string; reversalsMinor: string;
+};
+
+/** Net an income-report row: reversals subtract from recorded income. */
+export function summarizeIncome(rows: IncomeReportRow[]) {
+  let count = 0;
+  let income = 0n;
+  let reversals = 0n;
+  const items = rows.map(({ incomeMinor, reversalsMinor, entryCount, ...row }) => {
+    const gross = BigInt(incomeMinor);
+    const reversed = BigInt(reversalsMinor);
+    count += entryCount;
+    income += gross;
+    reversals += reversed;
+    return { ...row, entryCount, income: amountFromMinor(gross),
+      reversals: amountFromMinor(reversed), net: amountFromMinor(gross - reversed) };
+  });
+  return { items, totals: { entryCount: count, income: amountFromMinor(income),
+    reversals: amountFromMinor(reversals), net: amountFromMinor(income - reversals) } };
+}
+
 /** Net an expense-report row: reversals subtract from recorded expenses. */
 export function summarizeExpenses(rows: ExpenseReportRow[]) {
   let count = 0;
@@ -329,24 +374,57 @@ export class ReportsController {
         GROUP BY s.cashier_id, u.full_name, u.email
         ORDER BY sum(e.total_minor) DESC, label
       `, [business, query.from, query.through, query.branchId ?? null]);
-      const totals = { saleCount: 0, returnCount: 0, sales: 0n, returns: 0n, discount: 0n, tax: 0n, total: 0n };
-      const items = rows.map(({ key, label, saleCount, returnCount, ...row }) => {
-        const sales = BigInt(row.salesMinor);
-        const returns = BigInt(row.returnsMinor);
-        const discount = BigInt(row.discountMinor);
-        const tax = BigInt(row.taxMinor);
-        const total = BigInt(row.totalMinor);
-        totals.saleCount += saleCount;
-        totals.returnCount += returnCount;
-        totals.sales += sales;
-        totals.returns += returns;
-        totals.discount += discount;
-        totals.tax += tax;
-        totals.total += total;
-        return { key, label, saleCount, returnCount, ...amounts(sales, returns, discount, tax, total) };
-      });
-      return { data: { ...query, items, totals: { saleCount: totals.saleCount, returnCount: totals.returnCount,
-        ...amounts(totals.sales, totals.returns, totals.discount, totals.tax, totals.total) } } };
+      return { data: { ...query, ...summarizeEventRows(rows) } };
+    });
+  }
+
+  @Get('sales-by-customer')
+  @ApiOperation({ summary: 'Summarize posted sales and returns by customer, walk-in sales grouped separately' })
+  salesByCustomer(@CurrentIdentity() user: Identity, @Param('businessId') target: string, @Query() input: unknown) {
+    const business = parse(id, target);
+    const query = parse(breakdownQuery, input);
+    return this.workspace.inBusiness(user, business, 'sales.read', async (client) => {
+      if (query.branchId) await assertLocation(client, business, 'branches', query.branchId);
+      // The customer name snapshot on the sale labels the row, so no customers
+      // join (and no customers.read requirement) is needed; returns join back
+      // to the original sale, attributing them to that sale's customer.
+      const { rows } = await client.query<ReportRow>(`
+        ${transactionEvents}
+        SELECT coalesce(s.customer_id::text, 'walk-in') AS key,
+          coalesce(s.customer_name, 'Walk-in') AS label,
+          count(*) FILTER (WHERE e.kind = 'sale')::int AS "saleCount",
+          count(*) FILTER (WHERE e.kind = 'return')::int AS "returnCount",
+          coalesce(sum(e.total_minor - e.tax_minor) FILTER (WHERE e.kind = 'sale'), 0)::text AS "salesMinor",
+          coalesce(sum(e.tax_minor - e.total_minor) FILTER (WHERE e.kind = 'return'), 0)::text AS "returnsMinor",
+          sum(e.discount_minor)::text AS "discountMinor", sum(e.tax_minor)::text AS "taxMinor",
+          sum(e.total_minor)::text AS "totalMinor"
+        FROM events e JOIN sales s ON (s.business_id, s.id) = ($1, e.sale_id)
+        GROUP BY s.customer_id, s.customer_name
+        ORDER BY sum(e.total_minor) DESC, label
+      `, [business, query.from, query.through, query.branchId ?? null]);
+      return { data: { ...query, ...summarizeEventRows(rows) } };
+    });
+  }
+
+  @Get('income')
+  @ApiOperation({ summary: 'Summarize recorded income and reversals by income account' })
+  incomeReport(@CurrentIdentity() user: Identity, @Param('businessId') target: string, @Query() input: unknown) {
+    const business = parse(id, target);
+    const query = parse(breakdownQuery, input);
+    return this.workspace.inBusiness(user, business, 'accounting.read', async (client) => {
+      if (query.branchId) await assertLocation(client, business, 'branches', query.branchId);
+      const { rows } = await client.query<IncomeReportRow>(`
+        SELECT a.code AS "accountCode", a.name AS "accountName",
+          count(*) FILTER (WHERE i.reverses_income_id IS NULL)::int AS "entryCount",
+          coalesce(sum(i.amount_minor) FILTER (WHERE i.reverses_income_id IS NULL), 0)::text AS "incomeMinor",
+          coalesce(sum(i.amount_minor) FILTER (WHERE i.reverses_income_id IS NOT NULL), 0)::text AS "reversalsMinor"
+        FROM income_entries i JOIN chart_of_accounts a ON (a.business_id, a.id) = (i.business_id, i.account_id)
+        WHERE i.business_id = $1 AND i.income_date BETWEEN $2 AND $3
+          AND ($4::uuid IS NULL OR i.branch_id = $4)
+        GROUP BY a.code, a.name
+        ORDER BY sum(CASE WHEN i.reverses_income_id IS NULL THEN i.amount_minor ELSE -i.amount_minor END) DESC, a.code
+      `, [business, query.from, query.through, query.branchId ?? null]);
+      return { data: { ...query, ...summarizeIncome(rows) } };
     });
   }
 

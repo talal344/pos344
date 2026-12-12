@@ -211,7 +211,7 @@ export default function Workspace(props: WorkspaceProps) {
     if (id === 'payment-method-report') return <PaymentMethodReport token={token} scope={scope} online={online} />
     if (id === 'sales-report' || id === 'sales-daily' || id === 'sales-monthly' || id === 'sales-yearly' || id === 'sales-branch' || id === 'sales-returns-report')
       return <SalesReport token={token} scope={scope} online={online} view={id} />
-    if (id === 'sales-product' || id === 'sales-category' || id === 'sales-cashier' || id === 'expense-report')
+    if (id === 'sales-product' || id === 'sales-category' || id === 'sales-cashier' || id === 'sales-customer' || id === 'expense-report' || id === 'income-report')
       return <BreakdownReport token={token} scope={scope} online={online} view={id} />
     if (id === 'categories' || id === 'brands' || id === 'units') return <CatalogSettings token={token} businessId={business.id} kind={id} editable={canWriteProducts} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'product-export') return <ProductExport token={token} scope={scope} />
