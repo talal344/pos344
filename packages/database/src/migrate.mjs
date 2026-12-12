@@ -14,7 +14,15 @@ if (process.env.DATABASE_CA_CERT) {
   for (const name of [...connection.searchParams.keys()]) {
     if (name.startsWith('ssl')) connection.searchParams.delete(name);
   }
-  ssl = { ca: [...rootCertificates, process.env.DATABASE_CA_CERT], rejectUnauthorized: true };
+  // Accept the PEM as-is, with escaped "\n" newlines, or base64-encoded,
+  // matching normalizeCaCert in index.ts.
+  let caCert = process.env.DATABASE_CA_CERT.trim();
+  if (caCert.startsWith('-----BEGIN')) caCert = caCert.replaceAll('\\n', '\n');
+  else {
+    const decoded = Buffer.from(caCert, 'base64').toString('utf8').trim();
+    if (decoded.startsWith('-----BEGIN')) caCert = decoded;
+  }
+  ssl = { ca: [...rootCertificates, caCert], rejectUnauthorized: true };
 }
 const directory = new URL('../migrations/', import.meta.url);
 const migrations = (await readdir(directory)).filter((name) => /^\d{4}_.+\.sql$/u.test(name)).sort();

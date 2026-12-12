@@ -32,7 +32,11 @@ export class HealthController {
     try {
       await this.database.health();
       return { data: { status: 'ok', database: 'ok' } };
-    } catch {
+    } catch (error) {
+      // Keep the client response generic, but log the cause server-side so a
+      // misconfigured connection is diagnosable from platform logs.
+      const detail = error instanceof Error ? `${error.name}: ${error.message}` : 'unknown error';
+      console.error('Database health check failed.', detail);
       throw new ApiError(503, 'DATABASE_UNAVAILABLE', 'PostgreSQL is temporarily unavailable.');
     }
   }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Client } from 'pg';
-import { Database } from '../src/index.ts';
+import { Database, normalizeCaCert } from '../src/index.ts';
 
 const integration = process.env.POS_DATABASE_INTEGRATION === '1';
 const { DATABASE_MIGRATION_URL, DATABASE_URL } = process.env;
@@ -29,6 +29,13 @@ test('runtime connection accepts the Supabase pooler username form', async () =>
     { poolMax: 2 },
   );
   await database.close();
+});
+
+test('CA certificate normalization accepts PEM, escaped newlines and base64', () => {
+  const pem = '-----BEGIN CERTIFICATE-----\nabc123\n-----END CERTIFICATE-----';
+  assert.equal(normalizeCaCert(pem), pem);
+  assert.equal(normalizeCaCert(pem.replaceAll('\n', '\\n')), pem);
+  assert.equal(normalizeCaCert(Buffer.from(pem).toString('base64')), pem);
 });
 
 test('PostgreSQL enforces identity, tenant, role and ledger boundaries', { skip: !integration }, async (suite) => {

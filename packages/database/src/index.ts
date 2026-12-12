@@ -4,6 +4,17 @@ import { Pool, type PoolClient } from 'pg';
 export type BusinessMembership = { roleName: string; permissions: string[] };
 export type DatabaseOptions = { poolMax?: number; caCert?: string };
 
+// Hosting dashboards often mangle multi-line environment values: newlines may
+// arrive escaped as literal "\n", or the operator may paste the certificate
+// base64-encoded to keep it on one line. Accept all three forms so TLS
+// verification does not silently break on a formatting detail.
+export function normalizeCaCert(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('-----BEGIN')) return trimmed.replaceAll('\\n', '\n');
+  const decoded = Buffer.from(trimmed, 'base64').toString('utf8').trim();
+  return decoded.startsWith('-----BEGIN') ? decoded : trimmed;
+}
+
 export class Database {
   private readonly pool: Pool;
 
@@ -30,7 +41,7 @@ export class Database {
       for (const name of [...connection.searchParams.keys()]) {
         if (name.startsWith('ssl')) connection.searchParams.delete(name);
       }
-      ssl = { ca: [...rootCertificates, options.caCert], rejectUnauthorized: true };
+      ssl = { ca: [...rootCertificates, normalizeCaCert(options.caCert)], rejectUnauthorized: true };
     }
     this.pool = new Pool({
       connectionString: connection.toString(),
