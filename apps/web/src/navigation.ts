@@ -1,4 +1,4 @@
-import { BadgeHelp, Boxes, CirclePlus, ClipboardList, Ellipsis, Layers3, LayoutDashboard, Package, ReceiptText, Ruler, Settings, ShieldCheck, Shirt, ShoppingCart, Store, Tags, TrendingUp, UserRound, Users, Warehouse } from 'lucide-react'
+import { BadgeHelp, BadgePercent, Boxes, CirclePlus, ClipboardList, Ellipsis, Layers3, LayoutDashboard, Package, ReceiptText, Ruler, Settings, ShieldCheck, Shirt, ShoppingCart, Store, Tags, TrendingUp, UserRound, Users, Warehouse } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Business } from './api'
 import { enabledIndustryModules } from './industry'
@@ -23,6 +23,9 @@ export const destinations = {
   'sale-new': target('New POS Sale', ShoppingCart, 'sales.write', { shortcut: 'Alt+2', entitlement: 'checkout' }),
   'quick-sale': target('Quick Sale', ShoppingCart, 'sales.write', { entitlement: 'checkout' }),
   'held-transactions': target('Held Transactions', ReceiptText, 'sales.write', { onlineOnly: true }),
+  quotations: target('Quotations', ReceiptText, ['sales.read', 'sales.write'], { onlineOnly: true }),
+  promotions: target('Promotions', BadgePercent, 'promotions.manage', { onlineOnly: true }),
+  'discount-report': target('Discount Reports', BadgePercent, 'sales.read', { onlineOnly: true }),
   products: target('Products', Package, 'products.read', { shortcut: 'Alt+3' }),
   'product-new': target('Add Product', CirclePlus, 'products.write', { shortcut: 'Alt+4' }),
   categories: target('Categories', Layers3, 'products.read'),
@@ -144,9 +147,10 @@ export const catalog: CatalogItem[] = [
     group('Analytics', TrendingUp, [action('sales-forecast'), alias('sales-report', 'Sales Report')]),
   ]),
   group('Sales', ShoppingCart, [
-    action('sale-new'), action('quick-sale'),
+    action('sale-new'), action('quick-sale'), action('promotions'),
     group('Transactions', ReceiptText, [
-      action('sales'), alias('sales', 'Sales Invoices'), ...pending(ReceiptText, 'Sales Orders', 'Quotations', 'Proforma Invoices', 'Delivery Notes'),
+      action('sales'), alias('sales', 'Sales Invoices'), ...pending(ReceiptText, 'Sales Orders'), action('quotations'),
+      ...pending(ReceiptText, 'Proforma Invoices', 'Delivery Notes'),
       alias('customer-receivables', 'Credit Sales'), action('held-transactions'),
       action('sale-returns', 'Sales Returns'), ...pending(ReceiptText, 'Refunds and Exchanges', 'Credit Notes'),
       action('serial-warranties'), action('warranty-claims'), action('restaurant-tables'), action('kitchen-board'), action('restaurant-recipes'),
@@ -211,7 +215,7 @@ export const catalog: CatalogItem[] = [
     group('Sales Reports', TrendingUp, [
       action('sales-daily'), action('sales-monthly'), action('sales-yearly'),
       action('sales-product'), action('sales-category'), action('sales-customer'), action('sales-cashier'),
-      action('sales-branch'), ...pending(ClipboardList, 'Hourly Sales'), action('payment-method-report'), ...pending(ClipboardList, 'Discount Reports'), action('sales-returns-report'),
+      action('sales-branch'), ...pending(ClipboardList, 'Hourly Sales'), action('payment-method-report'), action('discount-report'), action('sales-returns-report'),
     ]),
     group('Purchase Reports', ReceiptText, pending(ReceiptText, 'Purchase Summary', 'Supplier-wise Purchases', 'Product-wise Purchases', 'Purchase Returns')),
     group('Inventory Reports', Boxes, [

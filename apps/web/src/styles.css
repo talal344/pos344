@@ -209,7 +209,9 @@ strong { font-weight: 650; }
 .stock-count { margin-inline-start: auto; white-space: nowrap; color: var(--warning-text); font-size: 10px; font-weight: 650; padding: 3px 6px; background: var(--warning-soft); border-radius: 4px; }
 .status-pill { display: inline-flex; align-items: center; gap: 6px; max-width: fit-content; min-height: 23px; padding: 2px 7px; border: 1px solid var(--border); border-radius: 10px; color: var(--muted); background: var(--surface-subtle); font-size: 10px; font-weight: 700; text-transform: capitalize; white-space: nowrap; }
 .status-pill > span { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.status-active, .status-completed, .status-posted { border-color: transparent; color: var(--success-text); background: var(--success-soft); }
+.status-active, .status-completed, .status-posted, .status-accepted, .status-converted { border-color: transparent; color: var(--success-text); background: var(--success-soft); }
+.status-sent { border-color: transparent; color: var(--warning-text); background: var(--warning-soft); }
+.status-expired, .status-cancelled { border-color: transparent; color: var(--danger-text); background: var(--danger-soft); }
 
 .button, .select-control { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 640; white-space: nowrap; }
 .button:not(:disabled):hover, .select-control:hover { background: var(--surface-subtle); }

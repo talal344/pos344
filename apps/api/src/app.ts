@@ -14,6 +14,8 @@ import { ApiExceptionFilter } from './errors.js';
 import { ProductImportService } from './product-import.js';
 import { HeldTransactionService } from './held-transactions.js';
 import { QuickSaleService } from './quick-sale.js';
+import { PromotionController, PromotionService } from './promotions.js';
+import { QuotationController, QuotationService } from './quotations.js';
 import { ProductService } from './products.js';
 import { SalesService } from './sales.js';
 import { InventoryService } from './stock.js';
@@ -66,8 +68,8 @@ class DatabaseShutdown implements OnApplicationShutdown {
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 1000 }])],
-  controllers: [MembersController, BranchesController, AuditLogsController, PaymentMethodsController, ReceiptSettingsController, BusinessProfileController, BusinessSupportController, PlatformSupportController, ReceiptEmailController, ReportsController, IndustrySettingsController, RestaurantController, RestaurantRecipesController, RestaurantProductionController, KitchenController, ElectronicsController, WarrantyClaimsController, ApparelController, PlatformController, AccountingController, BankReconciliationController, ExpensesController, IncomeController, PettyCashController, CustomerLedgerController, SupplierLedgerController, PayablesController, ReceivablesController, CashRegisterController, CashReserveController, OfflineSyncController, SaleReturnController, PurchasingController, StockOperationsController, HealthController, WorkspaceController, DashboardController, ProductController, InventoryController, SalesController, CustomerController, HeldTransactionController, QuickSaleController],
-  providers: [AccountingService, ContactLedgersService, PayablesService, ReceivablesService, CashRegisterService, CashReserveService, OfflineSyncService, SaleReturnService, WorkspaceService, ProductService, ProductImportService, HeldTransactionService, QuickSaleService, DashboardService, InventoryService, InventoryOperations, PurchasingService, SalesService, CustomerService, DatabaseShutdown, AuthGuard,
+  controllers: [MembersController, BranchesController, AuditLogsController, PaymentMethodsController, ReceiptSettingsController, BusinessProfileController, BusinessSupportController, PlatformSupportController, ReceiptEmailController, ReportsController, IndustrySettingsController, RestaurantController, RestaurantRecipesController, RestaurantProductionController, KitchenController, ElectronicsController, WarrantyClaimsController, ApparelController, PlatformController, AccountingController, BankReconciliationController, ExpensesController, IncomeController, PettyCashController, CustomerLedgerController, SupplierLedgerController, PayablesController, ReceivablesController, CashRegisterController, CashReserveController, OfflineSyncController, SaleReturnController, PurchasingController, StockOperationsController, HealthController, WorkspaceController, DashboardController, ProductController, InventoryController, SalesController, CustomerController, HeldTransactionController, QuickSaleController, PromotionController, QuotationController],
+  providers: [AccountingService, ContactLedgersService, PayablesService, ReceivablesService, CashRegisterService, CashReserveService, OfflineSyncService, SaleReturnService, WorkspaceService, ProductService, ProductImportService, HeldTransactionService, QuickSaleService, PromotionService, QuotationService, DashboardService, InventoryService, InventoryOperations, PurchasingService, SalesService, CustomerService, DatabaseShutdown, AuthGuard,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: Database, useFactory: () => new Database(requireEnv('DATABASE_URL'), {
       poolMax: Number(process.env.DATABASE_POOL_MAX) || undefined,

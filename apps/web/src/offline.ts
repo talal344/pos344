@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { OfflineStorage, offlineSalePayload, type BrowserDevice, type SignedGrant } from '@pos-pro/sync-engine'
 import { apiScope, store, stored, type Product, type SaleWrite, type WorkspaceScope } from './api'
 
-export type CheckoutProduct = Pick<Product, 'id' | 'name' | 'sku' | 'barcode' | 'price' | 'stock' | 'sellableStock' | 'recipe'>
+export type CheckoutProduct = Pick<Product, 'id' | 'name' | 'sku' | 'barcode' | 'price' | 'stock' | 'sellableStock' | 'recipe'> & { categoryId?: string | null }
 export type OfflineGrant = {
   version: number; id: string; userId: string; deviceId: string; expiresAt: string; issuedAt: string
   branchId: string; warehouseId: string; scope: WorkspaceScope; catalog: CheckoutProduct[]

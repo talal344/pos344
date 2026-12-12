@@ -19,7 +19,7 @@ export const quickSaleQuery = z.strictObject({
 });
 
 export type QuickSaleCandidate = {
-  id: string; name: string; sku: string; barcode: string | null;
+  id: string; name: string; sku: string; barcode: string | null; categoryId: string | null;
   priceMinor: string; sellableStock: string; recipeStock: string | null;
   saleLines: number; quantitySold: string; lastSoldAt: Date | null;
 };
@@ -34,7 +34,7 @@ export function rankQuickSaleProducts<T extends QuickSaleCandidate>(rows: T[], l
     a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).slice(0, limit);
 }
 
-const productColumns = `p.id, p.name, p.sku, p.barcode, p.sale_price_minor AS "priceMinor",
+const productColumns = `p.id, p.name, p.sku, p.barcode, p.category_id AS "categoryId", p.sale_price_minor AS "priceMinor",
   ${warehouseSellableStock} AS "sellableStock",
   restaurant_recipe_stock(p.business_id, $2, p.id)::text AS "recipeStock"`;
 

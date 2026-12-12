@@ -8,6 +8,7 @@ import { Receipt } from './Sales'
 import { Empty, ErrorNotice, Skeleton } from './ui'
 import type { CheckoutProduct } from './offline'
 import { addOne, cartTotals, decimal, lineTotalMinor, quantityText, stepQuantity, tenderOptions, units } from './quick-sale'
+import { pricePromotions, type ActivePromotion } from './promotions'
 
 type Props = { token: string; scope: WorkspaceScope; online: boolean; onDirty: (dirty: boolean) => void }
 type GridProduct = CheckoutProduct & { frequent?: boolean }
@@ -44,6 +45,13 @@ export function QuickSale({ token, scope, online, onDirty }: Props) {
     queryFn: ({ signal }) => request<Page<Product>>(token,
       endpoint(business.id, 'products', { q: search, warehouseId: warehouse.id, limit: 24, status: 'active', forCheckout: 'true' }), { signal }),
     enabled: online && cashEnabled && search.length > 0,
+  })
+  const activePromotions = useQuery({
+    queryKey: ['active-promotions', business.id],
+    queryFn: ({ signal }) => request<{ items: ActivePromotion[] }>(token,
+      endpoint(business.id, 'promotions/active'), { signal }),
+    enabled: online && cashEnabled,
+    staleTime: 30_000,
   })
   const offlineCatalog = !online && offlineGrant?.warehouseId === warehouse.id ? offlineGrant.catalog : undefined
   const queuedQuantities = new Map<string, bigint>()
@@ -84,8 +92,17 @@ export function QuickSale({ token, scope, online, onDirty }: Props) {
   }
 
   const taxRate = cart.length ? quotedTaxRate : business.taxRateBps
+  const promotion = pricePromotions(
+    cart.map((line) => ({
+      productId: line.product.id, categoryId: line.product.categoryId ?? null,
+      quantityMilli: line.quantityMilli, unitPriceMinor: units(line.product.price, 2),
+      totalMinor: lineTotalMinor({ productId: line.product.id, price: line.product.price, quantityMilli: line.quantityMilli }),
+    })),
+    activePromotions.data?.items ?? [],
+    { manualDiscountMinor: 0n, now: new Date() })
   const { subtotal, tax, total } = cartTotals(
-    cart.map((line) => ({ productId: line.product.id, price: line.product.price, quantityMilli: line.quantityMilli })), taxRate)
+    cart.map((line) => ({ productId: line.product.id, price: line.product.price, quantityMilli: line.quantityMilli })),
+    taxRate, promotion.totalMinor)
   const staleRate = cart.length > 0 && quotedTaxRate !== business.taxRateBps
   const checkoutRestriction = business.checkoutAccess && (business.checkoutAccess.state !== 'active'
     ? `Checkout is ${business.checkoutAccess.state}. Contact your platform administrator.`
@@ -101,6 +118,7 @@ export function QuickSale({ token, scope, online, onDirty }: Props) {
       branchId: branch.id,
       warehouseId: warehouse.id,
       ...(taxRate > 0 ? { taxRateBps: taxRate } : {}),
+      ...(promotion.totalMinor > 0n ? { promotionDiscount: decimal(promotion.totalMinor) } : {}),
       items: cart.map((line) => ({
         productId: line.product.id, quantity: quantityText(line.quantityMilli), unitPrice: line.product.price,
       })),
@@ -188,6 +206,9 @@ export function QuickSale({ token, scope, online, onDirty }: Props) {
         <div className="checkout-summary">
           {error ? <ErrorNotice error={error} /> : null}
           <div><span>Subtotal</span><b>{money(decimal(subtotal), business.currency)}</b></div>
+          {promotion.applied.map((applied) => <div key={applied.promotionId}>
+            <span>Promotion · {applied.name}</span>
+            <b>{money(`-${decimal(applied.discountMinor)}`, business.currency)}</b></div>)}
           {taxRate > 0 && <div><span>Sales tax ({(taxRate / 100).toFixed(2)}%)</span><b>{money(decimal(tax), business.currency)}</b></div>}
           {staleRate && <>
             <p role="status">The checkout tax rate changed. Review the new total before recording payment.</p>

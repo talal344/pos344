@@ -50,6 +50,9 @@ const SaleReceiptLookup = lazy(() => import('./Sales').then((module) => ({ defau
 const SalesHistory = lazy(() => import('./Sales').then((module) => ({ default: module.SalesHistory })))
 const HeldTransactions = lazy(() => import('./Sales').then((module) => ({ default: module.HeldTransactions })))
 const QuickSale = lazy(() => import('./QuickSale').then((module) => ({ default: module.QuickSale })))
+const Promotions = lazy(() => import('./Promotions').then((module) => ({ default: module.Promotions })))
+const DiscountReport = lazy(() => import('./Promotions').then((module) => ({ default: module.DiscountReport })))
+const Quotations = lazy(() => import('./Quotations').then((module) => ({ default: module.Quotations })))
 const SaleReturns = lazy(() => import('./SaleReturns').then((module) => ({ default: module.SaleReturns })))
 const Ledger = lazy(() => import('./Ledger'))
 const ChartOfAccounts = lazy(() => import('./Accounting').then((module) => ({ default: module.ChartOfAccounts })))
@@ -257,6 +260,9 @@ export default function Workspace(props: WorkspaceProps) {
     if (id === 'quick-sale') return <QuickSale token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'sales') return <SalesHistory token={token} scope={scope} />
     if (id === 'held-transactions') return <HeldTransactions token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
+    if (id === 'promotions') return <Promotions token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
+    if (id === 'discount-report') return <DiscountReport token={token} scope={scope} online={online} />
+    if (id === 'quotations') return <Quotations token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'sale-returns') return <SaleReturns token={token} scope={scope} />
     if (id === 'journal-entries' || id === 'general-ledger' || id === 'cashbook') return <Ledger token={token} business={business} view={id} />
     if (id === 'chart-of-accounts') return <ChartOfAccounts token={token} business={business} />

@@ -16,7 +16,7 @@ test('quick sale query requires branch and warehouse, bounds the grid', () => {
 
 function candidate(name: string, saleLines: number, quantitySold: string, lastSoldAt: string | null): QuickSaleCandidate {
   return {
-    id: `123e4567-e89b-12d3-a456-${name.padEnd(12, '0').slice(0, 12)}`, name, sku: name, barcode: null,
+    id: `123e4567-e89b-12d3-a456-${name.padEnd(12, '0').slice(0, 12)}`, name, sku: name, barcode: null, categoryId: null,
     priceMinor: '10000', sellableStock: '10', recipeStock: null,
     saleLines, quantitySold, lastSoldAt: lastSoldAt ? new Date(lastSoldAt) : null,
   };
