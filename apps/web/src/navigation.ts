@@ -98,6 +98,10 @@ export const destinations = {
   'sales-monthly': target('Monthly Sales', ClipboardList, 'sales.read', { onlineOnly: true }),
   'sales-yearly': target('Yearly Sales', ClipboardList, 'sales.read', { onlineOnly: true }),
   'sales-branch': target('Branch-wise Sales', ClipboardList, 'sales.read', { onlineOnly: true }),
+  'sales-product': target('Product-wise Sales', ClipboardList, 'sales.read', { onlineOnly: true }),
+  'sales-category': target('Category-wise Sales', ClipboardList, 'sales.read', { onlineOnly: true }),
+  'sales-cashier': target('Cashier-wise Sales', ClipboardList, 'sales.read', { onlineOnly: true }),
+  'expense-report': target('Expense Reports', ReceiptText, 'accounting.read', { onlineOnly: true }),
   'sales-returns-report': target('Sales Return Reports', ReceiptText, 'sales.read', { onlineOnly: true }),
   'checkout-tax': target('Checkout Tax', ReceiptText, 'settings.manage'),
   'offline-devices': target('Offline Devices', Store, ['sales.write', 'settings.manage'], { onlineOnly: true, entitlement: 'offline' }),
@@ -200,7 +204,7 @@ export const catalog: CatalogItem[] = [
   group('Reports', ClipboardList, [
     group('Sales Reports', TrendingUp, [
       action('sales-daily'), action('sales-monthly'), action('sales-yearly'),
-      ...pending(ClipboardList, 'Product-wise Sales', 'Category-wise Sales', 'Customer-wise Sales', 'Cashier-wise Sales'),
+      action('sales-product'), action('sales-category'), ...pending(ClipboardList, 'Customer-wise Sales'), action('sales-cashier'),
       action('sales-branch'), ...pending(ClipboardList, 'Hourly Sales'), action('payment-method-report'), ...pending(ClipboardList, 'Discount Reports'), action('sales-returns-report'),
     ]),
     group('Purchase Reports', ReceiptText, pending(ReceiptText, 'Purchase Summary', 'Supplier-wise Purchases', 'Product-wise Purchases', 'Purchase Returns')),
@@ -211,7 +215,7 @@ export const catalog: CatalogItem[] = [
     ]),
     group('Financial Reports', ReceiptText, [
       action('profit-loss'), action('balance-sheet'), action('trial-balance'),
-      alias('general-ledger', 'General Ledger'), ...pending(ReceiptText, 'Cash Flow Statement', 'Income Reports', 'Expense Reports', 'Tax Reports'),
+      alias('general-ledger', 'General Ledger'), ...pending(ReceiptText, 'Cash Flow Statement', 'Income Reports'), action('expense-report'), ...pending(ReceiptText, 'Tax Reports'),
     ]),
     ...pending(ClipboardList, 'Customer Reports', 'Supplier Reports', 'Employee Reports'), alias('register-report', 'Cash Register Reports'),
     ...pending(ClipboardList, 'Audit Reports'), action('sales-report', 'Custom Reports'), alias('sales-forecast', 'Sales Forecast'),

@@ -12,6 +12,7 @@ const range = ({ from, through }: z.output<typeof dates>) =>
 const rangeError = 'Choose a date range of up to 366 days.';
 const groupQuery = dates.extend({ groupBy: z.enum(['day', 'week', 'month', 'year', 'branch']).default('day') }).refine(range, rangeError);
 const paymentsQuery = dates.refine((query) => query.from >= '0001-01-01' && range(query), rangeError);
+export const breakdownQuery = dates.refine(range, rangeError);
 const eventKinds = z.enum(['sale', 'return']);
 const cursor = z.strictObject({ postedAt: z.iso.datetime({ precision: 6 }), type: eventKinds, id });
 const feedQuery = dates.extend({ limit, after: z.string().max(256).optional() }).refine(range, rangeError);
@@ -55,6 +56,97 @@ function amounts(sales: bigint, returns: bigint, discount: bigint, tax: bigint, 
 function paymentAmounts(sales: bigint, returns: bigint) {
   return { sales: amountFromMinor(sales), returns: amountFromMinor(returns), net: amountFromMinor(sales - returns) };
 }
+
+export type BreakdownRow = {
+  key: string; label: string; sku?: string;
+  quantitySold: string; quantityReturned: string; salesMinor: string; returnsMinor: string;
+};
+
+/** Net a breakdown row (product/category) from gross sale and return lines. */
+export function summarizeBreakdown(rows: BreakdownRow[]) {
+  const totals = { quantitySold: 0, quantityReturned: 0, sales: 0n, returns: 0n };
+  const items = rows.map(({ salesMinor, returnsMinor, quantitySold, quantityReturned, ...row }) => {
+    const sales = BigInt(salesMinor);
+    const returns = BigInt(returnsMinor);
+    totals.quantitySold += Number(quantitySold);
+    totals.quantityReturned += Number(quantityReturned);
+    totals.sales += sales;
+    totals.returns += returns;
+    return { ...row, quantitySold, quantityReturned,
+      quantityNet: trimQuantity(Number(quantitySold) - Number(quantityReturned)),
+      sales: amountFromMinor(sales), returns: amountFromMinor(returns),
+      net: amountFromMinor(sales - returns) };
+  });
+  return { items, totals: {
+    quantitySold: trimQuantity(totals.quantitySold), quantityReturned: trimQuantity(totals.quantityReturned),
+    quantityNet: trimQuantity(totals.quantitySold - totals.quantityReturned),
+    sales: amountFromMinor(totals.sales), returns: amountFromMinor(totals.returns),
+    net: amountFromMinor(totals.sales - totals.returns) } };
+}
+
+export function trimQuantity(value: number): string {
+  return value.toFixed(3).replace(/\.?0+$/, '') || '0';
+}
+
+export type ExpenseReportRow = {
+  accountCode: string; accountName: string; entryCount: number;
+  expensesMinor: string; reversalsMinor: string;
+};
+
+/** Net an expense-report row: reversals subtract from recorded expenses. */
+export function summarizeExpenses(rows: ExpenseReportRow[]) {
+  let count = 0;
+  let expenses = 0n;
+  let reversals = 0n;
+  const items = rows.map(({ expensesMinor, reversalsMinor, entryCount, ...row }) => {
+    const gross = BigInt(expensesMinor);
+    const reversed = BigInt(reversalsMinor);
+    count += entryCount;
+    expenses += gross;
+    reversals += reversed;
+    return { ...row, entryCount, expenses: amountFromMinor(gross),
+      reversals: amountFromMinor(reversed), net: amountFromMinor(gross - reversed) };
+  });
+  return { items, totals: { entryCount: count, expenses: amountFromMinor(expenses),
+    reversals: amountFromMinor(reversals), net: amountFromMinor(expenses - reversals) } };
+}
+
+// Sale and return lines on the undiscounted, pre-tax line-total basis used by
+// receipts. Full returns (no command payload) reverse every line; partial
+// returns prorate the line total by returned quantity, matching the partial
+// return quote. Returns use their posting date, like the sales report.
+const lineEvents = `
+  WITH period AS (
+    SELECT time_zone, ($2::date::timestamp AT TIME ZONE time_zone) AS start_at,
+      (($3::date + 1)::timestamp AT TIME ZONE time_zone) AS end_at
+    FROM businesses WHERE id = $1
+  ), lines AS (
+    SELECT si.product_id, si.quantity AS sold_quantity, 0::numeric AS returned_quantity,
+      si.total_minor AS sales_minor, 0::bigint AS returns_minor
+    FROM sale_items si JOIN sales s ON (s.business_id, s.id) = (si.business_id, si.sale_id)
+    CROSS JOIN period p
+    WHERE si.business_id = $1 AND ($4::uuid IS NULL OR s.branch_id = $4)
+      AND s.created_at >= p.start_at AND s.created_at < p.end_at
+    UNION ALL
+    SELECT si.product_id, 0, si.quantity, 0, si.total_minor
+    FROM sale_returns r JOIN sales s ON (s.business_id, s.id) = (r.business_id, r.sale_id)
+    JOIN sale_items si ON (si.business_id, si.sale_id) = (s.business_id, s.id)
+    CROSS JOIN period p
+    WHERE r.business_id = $1 AND r.command_payload IS NULL
+      AND ($4::uuid IS NULL OR s.branch_id = $4)
+      AND r.created_at >= p.start_at AND r.created_at < p.end_at
+    UNION ALL
+    SELECT si.product_id, 0, (item->>'quantity')::numeric, 0,
+      round(si.total_minor::numeric * (item->>'quantity')::numeric / si.quantity)::bigint
+    FROM sale_returns r JOIN sales s ON (s.business_id, s.id) = (r.business_id, r.sale_id)
+    CROSS JOIN period p
+    CROSS JOIN LATERAL jsonb_array_elements(r.command_payload) AS item
+    JOIN sale_items si ON (si.business_id, si.sale_id) = (s.business_id, s.id)
+      AND si.product_id = (item->>'product')::uuid
+    WHERE r.business_id = $1 AND r.command_payload IS NOT NULL
+      AND ($4::uuid IS NULL OR s.branch_id = $4)
+      AND r.created_at >= p.start_at AND r.created_at < p.end_at
+  )`;
 
 @ApiTags('Reports')
 @ApiBearerAuth()
@@ -172,6 +264,111 @@ export class ReportsController {
         ...row, total: amountFromMinor(totalMinor), discount: amountFromMinor(discountMinor), tax: amountFromMinor(taxMinor),
         netRevenue: amountFromMinor(BigInt(totalMinor) - BigInt(taxMinor)),
       })), next } };
+    });
+  }
+
+  @Get('sales-by-product')
+  @ApiOperation({ summary: 'Summarize sold and returned quantities and line totals by product' })
+  salesByProduct(@CurrentIdentity() user: Identity, @Param('businessId') target: string, @Query() input: unknown) {
+    const business = parse(id, target);
+    const query = parse(breakdownQuery, input);
+    return this.workspace.inBusiness(user, business, 'sales.read', async (client) => {
+      if (query.branchId) await assertLocation(client, business, 'branches', query.branchId);
+      const { rows } = await client.query<BreakdownRow>(`
+        ${lineEvents}
+        SELECT p.id::text AS key, p.name AS label, p.sku,
+          sum(l.sold_quantity)::text AS "quantitySold", sum(l.returned_quantity)::text AS "quantityReturned",
+          sum(l.sales_minor)::text AS "salesMinor", sum(l.returns_minor)::text AS "returnsMinor"
+        FROM lines l JOIN products p ON (p.business_id, p.id) = ($1, l.product_id)
+        GROUP BY p.id, p.name, p.sku
+        ORDER BY sum(l.sales_minor) - sum(l.returns_minor) DESC, p.name, p.sku
+      `, [business, query.from, query.through, query.branchId ?? null]);
+      return { data: { ...query, ...summarizeBreakdown(rows) } };
+    });
+  }
+
+  @Get('sales-by-category')
+  @ApiOperation({ summary: 'Summarize sold and returned quantities and line totals by category' })
+  salesByCategory(@CurrentIdentity() user: Identity, @Param('businessId') target: string, @Query() input: unknown) {
+    const business = parse(id, target);
+    const query = parse(breakdownQuery, input);
+    return this.workspace.inBusiness(user, business, 'sales.read', async (client) => {
+      if (query.branchId) await assertLocation(client, business, 'branches', query.branchId);
+      const { rows } = await client.query<BreakdownRow>(`
+        ${lineEvents}
+        SELECT coalesce(c.id::text, 'uncategorized') AS key, coalesce(c.name, 'Uncategorized') AS label,
+          sum(l.sold_quantity)::text AS "quantitySold", sum(l.returned_quantity)::text AS "quantityReturned",
+          sum(l.sales_minor)::text AS "salesMinor", sum(l.returns_minor)::text AS "returnsMinor"
+        FROM lines l JOIN products p ON (p.business_id, p.id) = ($1, l.product_id)
+        LEFT JOIN categories c ON (c.business_id, c.id) = (p.business_id, p.category_id)
+        GROUP BY c.id, c.name
+        ORDER BY sum(l.sales_minor) - sum(l.returns_minor) DESC, label
+      `, [business, query.from, query.through, query.branchId ?? null]);
+      return { data: { ...query, ...summarizeBreakdown(rows) } };
+    });
+  }
+
+  @Get('sales-by-cashier')
+  @ApiOperation({ summary: 'Summarize posted sales and returns by the cashier who made the sale' })
+  salesByCashier(@CurrentIdentity() user: Identity, @Param('businessId') target: string, @Query() input: unknown) {
+    const business = parse(id, target);
+    const query = parse(breakdownQuery, input);
+    return this.workspace.inBusiness(user, business, 'sales.read', async (client) => {
+      if (query.branchId) await assertLocation(client, business, 'branches', query.branchId);
+      const { rows } = await client.query<ReportRow>(`
+        ${transactionEvents}
+        SELECT s.cashier_id::text AS key, coalesce(u.full_name, u.email, 'Former team member') AS label,
+          count(*) FILTER (WHERE e.kind = 'sale')::int AS "saleCount",
+          count(*) FILTER (WHERE e.kind = 'return')::int AS "returnCount",
+          coalesce(sum(e.total_minor - e.tax_minor) FILTER (WHERE e.kind = 'sale'), 0)::text AS "salesMinor",
+          coalesce(sum(e.tax_minor - e.total_minor) FILTER (WHERE e.kind = 'return'), 0)::text AS "returnsMinor",
+          sum(e.discount_minor)::text AS "discountMinor", sum(e.tax_minor)::text AS "taxMinor",
+          sum(e.total_minor)::text AS "totalMinor"
+        FROM events e JOIN sales s ON (s.business_id, s.id) = ($1, e.sale_id)
+        LEFT JOIN users u ON u.id = s.cashier_id
+        GROUP BY s.cashier_id, u.full_name, u.email
+        ORDER BY sum(e.total_minor) DESC, label
+      `, [business, query.from, query.through, query.branchId ?? null]);
+      const totals = { saleCount: 0, returnCount: 0, sales: 0n, returns: 0n, discount: 0n, tax: 0n, total: 0n };
+      const items = rows.map(({ key, label, saleCount, returnCount, ...row }) => {
+        const sales = BigInt(row.salesMinor);
+        const returns = BigInt(row.returnsMinor);
+        const discount = BigInt(row.discountMinor);
+        const tax = BigInt(row.taxMinor);
+        const total = BigInt(row.totalMinor);
+        totals.saleCount += saleCount;
+        totals.returnCount += returnCount;
+        totals.sales += sales;
+        totals.returns += returns;
+        totals.discount += discount;
+        totals.tax += tax;
+        totals.total += total;
+        return { key, label, saleCount, returnCount, ...amounts(sales, returns, discount, tax, total) };
+      });
+      return { data: { ...query, items, totals: { saleCount: totals.saleCount, returnCount: totals.returnCount,
+        ...amounts(totals.sales, totals.returns, totals.discount, totals.tax, totals.total) } } };
+    });
+  }
+
+  @Get('expenses')
+  @ApiOperation({ summary: 'Summarize recorded expenses and reversals by expense account' })
+  expenseReport(@CurrentIdentity() user: Identity, @Param('businessId') target: string, @Query() input: unknown) {
+    const business = parse(id, target);
+    const query = parse(breakdownQuery, input);
+    return this.workspace.inBusiness(user, business, 'accounting.read', async (client) => {
+      if (query.branchId) await assertLocation(client, business, 'branches', query.branchId);
+      const { rows } = await client.query<ExpenseReportRow>(`
+        SELECT a.code AS "accountCode", a.name AS "accountName",
+          count(*) FILTER (WHERE e.reverses_expense_id IS NULL)::int AS "entryCount",
+          coalesce(sum(e.amount_minor) FILTER (WHERE e.reverses_expense_id IS NULL), 0)::text AS "expensesMinor",
+          coalesce(sum(e.amount_minor) FILTER (WHERE e.reverses_expense_id IS NOT NULL), 0)::text AS "reversalsMinor"
+        FROM expenses e JOIN chart_of_accounts a ON (a.business_id, a.id) = (e.business_id, e.account_id)
+        WHERE e.business_id = $1 AND e.expense_date BETWEEN $2 AND $3
+          AND ($4::uuid IS NULL OR e.branch_id = $4)
+        GROUP BY a.code, a.name
+        ORDER BY sum(CASE WHEN e.reverses_expense_id IS NULL THEN e.amount_minor ELSE -e.amount_minor END) DESC, a.code
+      `, [business, query.from, query.through, query.branchId ?? null]);
+      return { data: { ...query, ...summarizeExpenses(rows) } };
     });
   }
 }
