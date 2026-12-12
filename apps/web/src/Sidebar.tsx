@@ -91,7 +91,7 @@ function SidebarEntry({ item, active, path, depth, collapsed, expand, choose }: 
 
   if (!('children' in item)) {
     return <a className={`sidebar-item${selected ? ' sidebar-active' : ''}`} href={tabRoute(item.tab)}
-      aria-current={selected ? 'page' : undefined} title={collapsed ? item.label : undefined}
+      aria-current={selected ? 'page' : undefined} title={item.label}
       onClick={(event) => { event.preventDefault(); choose(item) }}>
       <Icon size={17} /><span className="sidebar-item-label">{item.label}</span>
       {item.shortcut && <span className="sidebar-shortcut">{item.shortcut}</span>}
@@ -100,7 +100,7 @@ function SidebarEntry({ item, active, path, depth, collapsed, expand, choose }: 
 
   return <div className={`sidebar-group${selected ? ' sidebar-group-current' : ''}`}>
     <button type="button" className="sidebar-item sidebar-group-trigger" aria-expanded={open}
-      title={collapsed ? item.label : undefined}
+      title={item.label}
       onClick={() => { if (collapsed) { expand(); setOpen(true) } else setOpen((value) => !value) }}>
       <Icon size={17} /><span className="sidebar-item-label">{item.label}</span>
       <ChevronDown className={`sidebar-chevron${open ? ' sidebar-chevron-open' : ''}`} size={15} />

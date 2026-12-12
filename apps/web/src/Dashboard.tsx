@@ -67,7 +67,7 @@ export default function Dashboard({ token, scope, canProducts, canSales, openPro
       <div className="kpi-grid">
         {cards.map(({ label, value, icon: Icon, tint, caption }) => <div className="card metric-card" key={label}>
           <div className="metric-header"><span className={`metric-icon tint-${tint}`}><Icon size={17} /></span><p>{label}</p></div>
-          <strong className="metric-value">{value}</strong>
+          <strong className="metric-value" title={value}>{value}</strong>
           <small>{caption}</small>
         </div>)}
       </div>
