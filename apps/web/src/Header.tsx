@@ -69,8 +69,8 @@ export function Header(props: HeaderProps) {
   return <header className="application-header">
     <button className="header-icon menu-button" type="button" aria-label="Open menu" onClick={openMenu}><Menu size={19} /></button>
     <div className="header-title">
-      <strong>{tabLabel(active)}</strong>
-      <small>{branch.name} · {warehouse.name}</small>
+      <strong title={tabLabel(active)}>{tabLabel(active)}</strong>
+      <small title={`${branch.name} · ${warehouse.name}`}>{branch.name} · {warehouse.name}</small>
     </div>
     {offlineOnly ? <span className="header-selector">{business.name}</span> : <div className="scope-selectors">
       <Selector label="Business" value={business.id} icon={<Building2 size={15} />} options={user.businesses} onChange={setBusiness}

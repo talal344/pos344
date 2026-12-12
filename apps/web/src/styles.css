@@ -750,3 +750,80 @@ body { font-size: 14.5px; }
 }
 .checkout-summary > .button-primary { min-height: 54px; font-size: 15px; border-radius: 12px; width: 100%; }
 .checkout-summary > .button:not(.button-primary) { min-height: 44px; border-radius: 11px; }
+
+/* ============================================================
+   Responsive layout fixes (live check at 1161x700, 2026-12-13)
+   Header overlap/truncation, KPI mid-number wrap, product-tile
+   name truncation, sidebar label truncation.
+   ============================================================ */
+
+/* Header: every shrinkable child may shrink, nothing overflows
+   into its neighbour. */
+.workspace-shell .application-header { gap: 10px; padding-inline: 18px; }
+.header-title { flex: 0 1 auto; min-width: 110px; max-width: 280px; }
+.scope-selectors { flex: 1 1 auto; min-width: 0; }
+.workspace-shell .header-selector { flex: 0 1 auto; min-width: 0; }
+.header-selector > span { max-width: 170px; }
+.header-tools { flex: none; min-width: 0; }
+.workspace-shell .header-search { flex: 0 1 210px; min-width: 38px; overflow: hidden; }
+.header-search > span { overflow: hidden; text-overflow: ellipsis; }
+.header-connection { flex: none; }
+
+/* Squeeze the tools first: profile text, connection word and the
+   Ctrl-K hint go before any name is truncated. */
+@media (max-width: 1440px) {
+  .profile-details { display: none; }
+  .header-connection > span { display: none; }
+  .workspace-shell .header-search { flex-basis: 160px; }
+  .header-search kbd { display: none; }
+}
+
+/* Below this the single row cannot hold title + three selectors +
+   tools without truncating names, so selectors move to their own
+   full-width second row and every name shows in full. */
+@media (max-width: 1240px) {
+  .workspace-shell .application-header { flex-wrap: wrap; padding-block: 8px; row-gap: 7px; }
+  .header-title { flex: 1 1 auto; max-width: none; }
+  .scope-selectors { order: 3; flex: 1 1 100%; }
+  .header-selector > span { max-width: 240px; }
+  .workspace-shell .header-search { flex-basis: 190px; }
+}
+@media (max-width: 1100px) {
+  .notifications-trigger { display: none; }
+}
+
+/* KPI amounts: never wrap mid-number. Cards reflow to fewer,
+   wider columns instead of squeezing five across. */
+.kpi-grid { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+.metric-value {
+  font-size: clamp(18px, 1.6vw, 27px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal;
+}
+@media (max-width: 560px) {
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metric-value { font-size: 17px; }
+}
+
+/* Product tiles (checkout + Quick Sale): full name on up to two
+   lines, full stock text, price never squeezed. */
+.sale-product { flex-wrap: wrap; }
+.sale-product > span:nth-child(2) { flex: 1 1 130px; }
+.sale-product strong {
+  white-space: normal; line-height: 1.25;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.sale-product small { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.3; }
+.sale-product-price { white-space: nowrap; }
+@media (max-width: 1280px) {
+  .checkout-grid { grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); }
+  .sale-product-grid { grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .checkout-grid { grid-template-columns: 1fr; }
+  .checkout-cart { position: static; }
+}
+
+/* Sidebar labels wrap instead of truncating. */
+.sidebar-item { padding-block: 7px; }
+.sidebar-item-label { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.3; overflow-wrap: break-word; }
+.sidebar-shortcut { flex: none; }
