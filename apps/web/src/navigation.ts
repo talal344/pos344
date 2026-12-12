@@ -21,6 +21,7 @@ function target(label: string, icon: LucideIcon, permission?: Rules['permission'
 export const destinations = {
   dashboard: target('Dashboard', LayoutDashboard, 'dashboard.read', { shortcut: 'Alt+1' }),
   'sale-new': target('New POS Sale', ShoppingCart, 'sales.write', { shortcut: 'Alt+2', entitlement: 'checkout' }),
+  'quick-sale': target('Quick Sale', ShoppingCart, 'sales.write', { entitlement: 'checkout' }),
   'held-transactions': target('Held Transactions', ReceiptText, 'sales.write', { onlineOnly: true }),
   products: target('Products', Package, 'products.read', { shortcut: 'Alt+3' }),
   'product-new': target('Add Product', CirclePlus, 'products.write', { shortcut: 'Alt+4' }),
@@ -143,7 +144,7 @@ export const catalog: CatalogItem[] = [
     group('Analytics', TrendingUp, [action('sales-forecast'), alias('sales-report', 'Sales Report')]),
   ]),
   group('Sales', ShoppingCart, [
-    action('sale-new'), ...pending(ShoppingCart, 'Quick Sale'),
+    action('sale-new'), action('quick-sale'),
     group('Transactions', ReceiptText, [
       action('sales'), alias('sales', 'Sales Invoices'), ...pending(ReceiptText, 'Sales Orders', 'Quotations', 'Proforma Invoices', 'Delivery Notes'),
       alias('customer-receivables', 'Credit Sales'), action('held-transactions'),
@@ -253,7 +254,7 @@ export const catalog: CatalogItem[] = [
   ]),
 ]
 
-export const quickActions = [alias('sale-new', 'New sale'), alias('product-new', 'Add product'),
+export const quickActions = [alias('sale-new', 'New sale'), alias('quick-sale', 'Quick sale'), alias('product-new', 'Add product'),
   alias('customer-new', 'Add customer'), alias('stock', 'Check stock'), alias('sales', 'Sales history')]
 
 export const overflowMenu = (children: MenuItem[]): MenuItem => ({ label: 'More', icon: Ellipsis, children })

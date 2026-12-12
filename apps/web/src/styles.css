@@ -460,3 +460,9 @@ strong { font-weight: 650; }
   .price-list-print thead { display: table-header-group; }
   .price-list-print tr { break-inside: avoid; }
 }
+.quick-sale-grid .sale-product { min-height: 62px; padding: 10px; }
+.quick-sale-grid .sale-product strong { font-size: 13px; }
+.quick-qty { display: inline-flex; align-items: center; gap: 4px; }
+.quick-qty b { min-width: 28px; text-align: center; font-size: 13px; }
+.checkout-summary > .quick-tender { display: grid; gap: 8px; }
+.quick-tender .button { min-height: 46px; font-size: 14px; justify-content: center; }

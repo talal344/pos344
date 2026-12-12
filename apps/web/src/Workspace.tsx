@@ -49,6 +49,7 @@ const SaleCheckout = lazy(() => import('./Sales').then((module) => ({ default: m
 const SaleReceiptLookup = lazy(() => import('./Sales').then((module) => ({ default: module.SaleReceiptLookup })))
 const SalesHistory = lazy(() => import('./Sales').then((module) => ({ default: module.SalesHistory })))
 const HeldTransactions = lazy(() => import('./Sales').then((module) => ({ default: module.HeldTransactions })))
+const QuickSale = lazy(() => import('./QuickSale').then((module) => ({ default: module.QuickSale })))
 const SaleReturns = lazy(() => import('./SaleReturns').then((module) => ({ default: module.SaleReturns })))
 const Ledger = lazy(() => import('./Ledger'))
 const ChartOfAccounts = lazy(() => import('./Accounting').then((module) => ({ default: module.ChartOfAccounts })))
@@ -253,6 +254,7 @@ export default function Workspace(props: WorkspaceProps) {
         setTabs((state) => ({ ...state, open: state.open.filter((item) => item.id !== id) }))
       }} />
     if (id === 'sale-new') return <SaleCheckout token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
+    if (id === 'quick-sale') return <QuickSale token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'sales') return <SalesHistory token={token} scope={scope} />
     if (id === 'held-transactions') return <HeldTransactions token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'sale-returns') return <SaleReturns token={token} scope={scope} />
