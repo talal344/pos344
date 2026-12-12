@@ -166,6 +166,10 @@ Read and hold return `{id,tableId,tableName,status,version,saleId,items}`. Statu
 | GET | `/businesses/{businessId}/sales` | `sales.read` | List sales with optional `branchId`, `customerId`, `page` and `limit`. Filtering by customer also requires `customers.read`. |
 | GET | `/businesses/{businessId}/sales/{saleId}` | `sales.read` | Read a receipt by sale UUID. |
 | POST | `/businesses/{businessId}/sales` | `sales.write` | Complete a single or split payment sale and return its receipt. Linking a customer also requires `customers.read`. |
+| GET | `/businesses/{businessId}/held-transactions?branchId={branchId}` | `sales.write` | List held (parked) carts for a branch, newest first. |
+| POST | `/businesses/{businessId}/held-transactions` | `sales.write` | Hold the current cart (items, optional customer/label/discount) without posting stock, journal, or report entries. A discount also requires `sales.discount`; a customer also requires `customers.read`. |
+| GET | `/businesses/{businessId}/held-transactions/{heldId}` | `sales.write` | Read a held cart with current product prices and sellable stock for resume. |
+| DELETE | `/businesses/{businessId}/held-transactions/{heldId}` | `sales.write` | Delete a held cart. |
 
 The sale command contains `clientId`, `branchId`, `warehouseId`, an optional active `customerId`, and `items` with `productId`, `quantity`, and `unitPrice`. Send either a single `payment` or a `payments` array of one to ten entries. Each payment has a positive `amount` and a `method` of `cash`, `card`, or `bank_transfer`. The payment sum must equal the positive sale total. Cash takes no reference and appears at most once. Card and bank transfer each require a `reference` for the confirmed external transaction. A reference is case-sensitive and may contain up to 64 ASCII letters, digits, dots, slashes, underscores, and hyphens, starting with a letter or digit. The API trims surrounding whitespace. Card and bank transfer authorization and settlement occur outside POS Pro.
 

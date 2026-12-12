@@ -11,6 +11,7 @@ import { CustomerService } from './customers.js';
 import { DashboardService } from './dashboard.js';
 import { ApiError, parse } from './errors.js';
 import { ProductImportService, productImportConfirm, productImportPreview } from './product-import.js';
+import { HeldTransactionService, heldTransactionCreate, heldTransactionQuery } from './held-transactions.js';
 import { ProductService } from './products.js';
 import { SalesService } from './sales.js';
 import { InventoryService } from './stock.js';
@@ -299,5 +300,42 @@ export class SalesController {
   @describeBody(saleCreate)
   async create(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Body() body: unknown) {
     return { data: await this.sales.create(identity, parse(id, businessId), parse(saleCreate, body)) };
+  }
+}
+
+@ApiTags('Sales')
+@ApiBearerAuth()
+@UseGuards(AuthGuard)
+@ApiParam({ name: 'businessId', type: String, format: 'uuid' })
+@Controller('businesses/:businessId/held-transactions')
+export class HeldTransactionController {
+  constructor(@Inject(HeldTransactionService) private readonly held: HeldTransactionService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List held (parked) transactions for a branch' })
+  @ApiQuery({ name: 'branchId', required: true })
+  async list(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Query() query: unknown) {
+    return { data: await this.held.list(identity, parse(id, businessId), parse(heldTransactionQuery, query)) };
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Hold (park) the current cart without posting anything' })
+  @describeBody(heldTransactionCreate)
+  async create(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Body() body: unknown) {
+    return { data: await this.held.create(identity, parse(id, businessId), parse(heldTransactionCreate, body)) };
+  }
+
+  @Get(':heldId')
+  @ApiParam({ name: 'heldId', type: String, format: 'uuid' })
+  @ApiOperation({ summary: 'Read a held transaction with current prices and stock for resume' })
+  async get(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Param('heldId') heldId: string) {
+    return { data: await this.held.get(identity, parse(id, businessId), parse(id, heldId)) };
+  }
+
+  @Delete(':heldId')
+  @ApiParam({ name: 'heldId', type: String, format: 'uuid' })
+  @ApiOperation({ summary: 'Delete a held transaction' })
+  async remove(@CurrentIdentity() identity: Identity, @Param('businessId') businessId: string, @Param('heldId') heldId: string) {
+    return { data: await this.held.remove(identity, parse(id, businessId), parse(id, heldId)) };
   }
 }

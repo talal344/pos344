@@ -48,6 +48,7 @@ const ProductEditor = lazy(() => import('./Products').then((module) => ({ defaul
 const SaleCheckout = lazy(() => import('./Sales').then((module) => ({ default: module.SaleCheckout })))
 const SaleReceiptLookup = lazy(() => import('./Sales').then((module) => ({ default: module.SaleReceiptLookup })))
 const SalesHistory = lazy(() => import('./Sales').then((module) => ({ default: module.SalesHistory })))
+const HeldTransactions = lazy(() => import('./Sales').then((module) => ({ default: module.HeldTransactions })))
 const SaleReturns = lazy(() => import('./SaleReturns').then((module) => ({ default: module.SaleReturns })))
 const Ledger = lazy(() => import('./Ledger'))
 const ChartOfAccounts = lazy(() => import('./Accounting').then((module) => ({ default: module.ChartOfAccounts })))
@@ -253,6 +254,7 @@ export default function Workspace(props: WorkspaceProps) {
       }} />
     if (id === 'sale-new') return <SaleCheckout token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'sales') return <SalesHistory token={token} scope={scope} />
+    if (id === 'held-transactions') return <HeldTransactions token={token} scope={scope} online={online} onDirty={(dirty) => flagDirty(id, dirty)} />
     if (id === 'sale-returns') return <SaleReturns token={token} scope={scope} />
     if (id === 'journal-entries' || id === 'general-ledger' || id === 'cashbook') return <Ledger token={token} business={business} view={id} />
     if (id === 'chart-of-accounts') return <ChartOfAccounts token={token} business={business} />
