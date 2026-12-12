@@ -428,8 +428,35 @@ strong { font-weight: 650; }
   .search-control { width: 100%; }
 }
 @media print {
-  body > :not(.receipt-dialog):not(:has(.receipt-dialog)), .dialog-overlay { display: none !important; }
+  body > :not(.receipt-dialog):not(.label-print-area):not(:has(.receipt-dialog)), .dialog-overlay { display: none !important; }
   #root { display: none !important; }
   .receipt-dialog { width: 100%; max-height: none; position: static; transform: none; overflow: visible; border: 0; box-shadow: none; background: #fff; color: #000; }
   .receipt-dialog .dialog-heading button, .receipt-dialog .modal-actions, .receipt-dialog .receipt-email-section { display: none !important; }
+}
+
+/* Barcode labels and price list */
+.label-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; padding-bottom: 8px; }
+.label-quantity { width: 72px; }
+.label-preview { display: grid; gap: 8px; }
+.barcode-label { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; overflow: hidden; padding: 4px 6px; border: 1px dashed var(--border-strong); border-radius: 4px; background: #fff; color: #000; text-align: center; }
+.label-business { font-size: 8px; text-transform: uppercase; letter-spacing: .04em; }
+.label-name { font-size: 11px; font-weight: 650; line-height: 1.15; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.label-price { font-size: 13px; font-weight: 750; line-height: 1.1; }
+.label-barcode { width: 100%; height: 34px; flex: none; }
+.label-barcode rect { fill: #000; }
+.label-code { font-size: 9px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.label-print-area { display: none; }
+@media print {
+  .label-print-area { display: block; background: #fff; color: #000; }
+  .label-print-page { overflow: hidden; page-break-after: always; break-after: page; box-sizing: border-box; }
+  .label-print-page:last-child { page-break-after: auto; break-after: auto; }
+  .label-print-grid { display: grid; }
+  .label-print-area .barcode-label { border: 0; border-radius: 0; height: 100%; box-sizing: border-box; }
+  .price-list-print { font-family: Inter, -apple-system, "Segoe UI", sans-serif; }
+  .price-list-print h1 { font-size: 18px; margin: 0 0 4px; }
+  .price-list-print p { font-size: 11px; margin: 0 0 12px; }
+  .price-list-print table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .price-list-print th, .price-list-print td { border-bottom: 1px solid #ccc; padding: 5px 8px; text-align: left; }
+  .price-list-print thead { display: table-header-group; }
+  .price-list-print tr { break-inside: avoid; }
 }
